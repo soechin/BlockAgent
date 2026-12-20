@@ -1,9 +1,12 @@
 package blockagent.testkit.build;
 
 import blockagent.core.nav.ActionRules;
+import blockagent.core.nav.Goal;
 import blockagent.core.nav.NavGrid;
 import blockagent.core.nav.PathRules;
+import blockagent.core.nav.RoadLine;
 import blockagent.game.nav.NavWindow;
+import blockagent.game.world.RuleGuard;
 import blockagent.testkit.Screenshots;
 import blockagent.testkit.Suite;
 import blockagent.testkit.TestKit;
@@ -52,15 +55,21 @@ import static blockagent.testkit.TestKit.check;
  * <p>
  * 世界：測試世界的預設設定(超平坦主世界、種子 1)打開結構生成，地獄照原版生成，有堡壘與堡壘遺跡；和平難度、不生怪(使用者指定「沒怪的地獄」)。
  * 起點：在主世界出生點旁用指令立一座點燃的傳送門、把人放進去，地獄那一側的門由原版找位置生成；人放到門前站得住的那一格(從門走出來那一步省略)。
+ * 門的兩面都是出口(原版 {@code NetherPortalBlock} 的形狀是沿軸立著、厚 4 像素的薄片，方塊狀態只有軸、沒有朝向；javap 26.3)，
+ * 人站在門裡往哪一面走出來都可以：每一條路先用預設那一面(見 {@link #stepOut})，從那裡到目的地的直線會穿過門或門框時改從另一面起步(見 {@link #startFor})。
  * 終點：原版 {@code /locate} 用的同一個查詢({@code ChunkGenerator.findNearestMapStructure})從起點與八個方向各 {@link #PROBE_STEPS} 的點找堡壘，
  * 依下面的固定規則挑幾座(不看地形挑好到的)：先取離起點最近的，接著每次取離起點最近、方位和已挑的都差至少 {@link #MIN_BEARING_GAP} 度的，最多
  * {@link #ROADS} 座。每座的目的地是它離起點最近的那一段橋(直橋或十字橋)的中心那一欄、橋面上站得住的那一格(準備時先生成那幾個區塊才讀得到)。
  * <p>
  * 同一張地圖、同一座門，照順序各開一次(不重建世界，後面的路會遇到前面開好的)。缺料時把填料補到 {@link #FULL_LOAD} 個再呼叫一次(代表玩家回家拿了一趟)，
  * 記下回家幾趟、整條路用掉多少填料；
- * 停在未載入的地方也再呼叫一次；開不到(停滯、走不通、逾時)就記下停在哪、為什麼、離終點多遠，接著跑下一條。每一條開完後沿著開路時站過的格子
+ * 停在未載入的地方也再呼叫一次；開不到就記下停在哪、為什麼、離終點多遠，接著跑下一條。每一條開完後(開到或停下)沿著開路時站過的格子
  * 一段一段 goto 回起點、再一段一段 goto 回終點(見 {@link #walkTheRoad})，記下路上每一段懸空的路(見 {@link #suspendedSections})，
  * 檢查挖出來的每一階頭上 4 格高(見 {@link #lowStairs})、岩石裡沒有垂直轉彎(見 {@link #turns})，最後檢查地獄門沒被動到。每一條的數字(含上下台階、垂直與 45 度轉彎的次數)、截圖與平面圖寫到 {@code build/nether-fortress/}；最後有任何一條沒過才判失敗。挖到堡壘的方塊只記數，不算失敗。
+ * <p>
+ * 開到終點是必審(docs/DEV_RULES.md §4：自然地形上的路有沒有開到終點受地形影響)：{@code make_path} 只開直線、不繞路，直線被擋就停下說明原因，繞路交給 AI。
+ * 必過的是停下這件事本身做對了：要在時限內結案({@code PATH_BLOCKED} 以外的結案也算沒做對)，回報的擋路原因要和世界對得上(見 {@link #verifyStop})，
+ * 停下的地方站得住；開路與走回都不受傷、路的規格(兩頭、階梯頭頂、懸空段寬度、岩石裡的轉彎)與地獄門照驗。
  * <p>
  * 同一個世界跑兩次結果可能不同：搜尋本身是確定的(離線重放同一塊地形每次一樣)，差在遊戲裡每次重算時人站在哪、看得到哪些區塊。
  * 撿回多少挖下來的方塊(掉進岩漿、滾遠的撿不到)會決定填料在哪裡不夠、在哪裡停下重算；區塊載入的快慢決定搜尋在哪裡碰到未載入而分段；
@@ -115,6 +124,10 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 	private static final Pattern MISSING = Pattern.compile("have=(\\d+) need=(\\d+)");
 	private static final Pattern STOPPED_AT = Pattern.compile("stopped at (-?\\d+),(-?\\d+),(-?\\d+)");
 	private static final Pattern CODE = Pattern.compile("code=(\\w+)");
+	/** {@code PATH_BLOCKED} 回報裡擋住的那一欄最主要的擋法：哪個走法、哪一條規則、在哪一格(RoadPlanner 的停下原因)。 */
+	private static final Pattern BLOCKED = Pattern.compile("blocked at -?\\d+,-?\\d+,-?\\d+: \\w+ to -?\\d+,-?\\d+,-?\\d+: (.+?) at (-?\\d+),(-?\\d+),(-?\\d+)");
+	/** {@code PATH_BLOCKED} 回報裡的太陡(MakePathTask.tooSteep)。 */
+	private static final Pattern TOO_STEEP = Pattern.compile("too steep: the destination is (\\d+) blocks (?:higher|lower) but only (\\d+) blocks away");
 
 	private static final String CASE = "nether_fortress_roads";
 	private static final String CAPTURE_CASE = "nether_fortress_terrain";
@@ -166,11 +179,12 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 	private static void captureTerrain(TestKit k, BlockPos spawn) throws Exception {
 		BuildGameTest.giveNetherKit(k);
 		Map<BlockPos, BlockState> portal = enterPortal(k, spawn);
-		BlockPos start = stepOut(k, portal);
-		List<Fortress> fortresses = k.server.computeOnServer(s -> pickFortresses(s.getLevel(Level.NETHER), start));
+		BlockPos doorstep = stepOut(k, portal);
+		List<Fortress> fortresses = k.server.computeOnServer(s -> pickFortresses(s.getLevel(Level.NETHER), doorstep));
 		Path root = blockagent.testkit.session.SmokeGameTest.projectRoot().resolve("build/nether-fortress-terrain");
 		for (int i = 0; i < Math.min(CAPTURED_ROADS, fortresses.size()); i++) {
 			BlockPos to = fortresses.get(i).target();
+			BlockPos start = startFor(k, portal, doorstep, to);
 			k.cmd("execute in minecraft:the_nether run tp @p " + (start.getX() + 0.5) + " " + start.getY() + " " + (start.getZ() + 0.5));
 			check(k.waitUntil(20 * 30, mc -> mc.level.dimension().equals(Level.NETHER) && mc.player.blockPosition().equals(start)), "應站在地獄的起點");
 			k.ctx.waitTicks(40);
@@ -204,8 +218,16 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 	private static final class Road {
 		final int index;
 		final BlockPos target;
+		/** 這一條從門的哪一面起步(見 {@link #startFor})。 */
+		final BlockPos start;
 		boolean arrived;
+		/** 沒有正常結案：逾時、呼叫太多次還沒到、開不了工。 */
+		boolean stuck;
 		String stopReason = "";
+		/** 最後一次呼叫的完整回報(停下時拿來核對原因)。 */
+		String stopText = "";
+		/** 停下的原因和世界對不對得上(見 {@link #verifyStop})；開到時是 null。 */
+		StopCheck stopCheck;
 		BlockPos stoppedAt;
 		int length, dug, placed, calls, unloadedStops, searches, exhausted, maxNodes, paveSteps, paveBlocks;
 		long totalNodes;
@@ -230,13 +252,29 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 		final List<String> unsafeEnds = new ArrayList<>();
 		/** 開完之後，挖出來的階梯裡頭上不到 4 格的(開路的規格：每一階比剛好過得去多留一格)。 */
 		final List<String> lowStairs = new ArrayList<>();
-		/** 開完之後轉彎的次數(見 {@link #turns})。 */
-		int[] turns = new int[3];
+		/** 開完之後轉彎的次數與岩石裡的垂直轉彎在哪裡(見 {@link #turns})。 */
+		Turns turns = new Turns(0, 0, 0, List.of());
 
-		Road(int index, BlockPos target) {
+		Road(int index, BlockPos target, BlockPos start) {
 			this.index = index;
 			this.target = target;
+			this.start = start;
 		}
+	}
+
+	/** 停下的原因核對的結果：{@code consistent} 時回報的原因和世界對得上，{@code detail} 寫核對了什麼、或哪裡對不上。 */
+	private record StopCheck(boolean consistent, String detail) {
+		@Override
+		public String toString() {
+			return (consistent ? "ok " : "mismatch ") + detail;
+		}
+	}
+
+	/**
+	 * 轉彎的次數 {垂直轉彎, 岩石裡的垂直轉彎, 45 度轉彎}，以及每一次岩石裡的垂直轉彎：轉彎那一格、前一步與後一步的方向、
+	 * 前後三格的位置。
+	 */
+	private record Turns(int right, int dugRight, int diagonal, List<String> dugAt) {
 	}
 
 	/**
@@ -272,29 +310,36 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 		Files.createDirectories(out);
 		BuildGameTest.giveNetherKit(k);
 		Map<BlockPos, BlockState> portal = enterPortal(k, spawn);
-		BlockPos start = stepOut(k, portal);
-		System.out.println("[fortress] 地獄門 " + portal.size() + " 格，起點 " + start.toShortString());
-		List<Fortress> fortresses = k.server.computeOnServer(s -> pickFortresses(s.getLevel(Level.NETHER), start));
+		BlockPos doorstep = stepOut(k, portal);
+		System.out.println("[fortress] 地獄門 " + portal.size() + " 格，門前 " + doorstep.toShortString());
+		List<Fortress> fortresses = k.server.computeOnServer(s -> pickFortresses(s.getLevel(Level.NETHER), doorstep));
 		check(!fortresses.isEmpty(), "應找得到地獄堡壘");
 		List<BoundingBox> allPieces = fortresses.stream().flatMap(f -> f.pieces().stream()).toList();
 
 		List<Road> roads = new ArrayList<>();
 		for (int i = 0; i < fortresses.size(); i++) {
-			Road road = new Road(i + 1, fortresses.get(i).target());
-			if (!only.isEmpty() && !only.contains(road.index)) continue;
-			System.out.println("[fortress] 第 " + road.index + " 條 → " + road.target.toShortString() + "，直線 " + Math.round(straight(start, road.target)) + " 格");
+			if (!only.isEmpty() && !only.contains(i + 1)) continue;
+			BlockPos target = fortresses.get(i).target();
+			Road road = new Road(i + 1, target, startFor(k, portal, doorstep, target));
+			BlockPos start = road.start;
+			System.out.println("[fortress] 第 " + road.index + " 條 → " + road.target.toShortString() + "，起點 " + start.toShortString()
+				+ "，直線 " + Math.round(straight(start, road.target)) + " 格");
 			k.cmd("execute in minecraft:the_nether run tp @p " + (start.getX() + 0.5) + " " + start.getY() + " " + (start.getZ() + 0.5));
 			check(k.waitUntil(20 * 30, mc -> mc.level.dimension().equals(Level.NETHER) && mc.player.blockPosition().equals(start)),
 				"第 " + road.index + " 條開始前應站在地獄的起點");
 			k.ctx.waitTicks(40);
 			open(k, start, road, allPieces);
+			// 人還站在停下的地方時核對(之後要沿路走回去)
+			if (!road.arrived && !road.stuck) road.stopCheck = verifyStop(k, road);
 			road.suspended.addAll(k.server.computeOnServer(s -> suspendedSections(s.getLevel(Level.NETHER), road.route)));
 			road.suspended.forEach(sec -> System.out.println("[fortress] 第 " + road.index + " 條懸空段 " + sec));
 			road.lowStairs.addAll(k.server.computeOnServer(s -> lowStairs(s.getLevel(Level.NETHER), road)));
 			road.turns = k.server.computeOnServer(s -> turns(s.getLevel(Level.NETHER), road));
+			road.turns.dugAt().forEach(t -> System.out.println("[fortress] 第 " + road.index + " 條岩石裡的垂直轉彎 " + t));
 			road.unsafeEnds.addAll(unsafeAround(k, "start", start));
 			if (road.arrived) road.unsafeEnds.addAll(unsafeAround(k, "end", road.route.getLast()));
-			if (road.arrived) walkTheRoad(k, road);
+			// 停下的路一樣要走得回去(開好的每一步都要只用走的回得去)
+			if (!road.stuck) walkTheRoad(k, road);
 			List<String> shots = Screenshots.take(k, out, String.format(Locale.ROOT, "%d", road.index), views(start, road), SETTLE_TICKS);
 			writeMap(k, out.resolve(road.index + "-map.png"), start, road, portal.keySet(), allPieces);
 			Files.writeString(out.resolve(road.index + "-map.txt"), summary(start, road, shots));
@@ -311,19 +356,27 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 			return changed;
 		});
 		List<String> failures = new ArrayList<>();
+		List<String> handedBack = new ArrayList<>();
 		for (Road r : roads) {
-			if (!r.arrived) failures.add(r.index + "：沒開到(" + r.stopReason + ")");
+			// 開到終點受地形影響，是必審；直線被擋時照回報停下、交還 AI 是對的，原因和世界對得上就不算失敗
+			TestKit.review(r.arrived, "第 " + r.index + " 條路應開到終點",
+				"stop_reason=" + r.stopReason + " stopped_at=" + (r.stoppedAt == null ? "" : r.stoppedAt.toShortString()) + " stop_check=" + r.stopCheck);
+			if (r.stopCheck != null && r.stopCheck.consistent()) handedBack.add(r.index + "：沒開到(必審)，直線被擋、交還 AI：" + r.stopCheck.detail());
+			if (r.stuck) failures.add(r.index + "：沒有正常結案(" + r.stopReason + ")");
+			if (r.stopCheck != null && !r.stopCheck.consistent()) failures.add(r.index + "：停下的原因和世界對不上(" + r.stopReason + ")：" + r.stopCheck.detail());
 			if (r.damage > 0) failures.add(r.index + "：開路時受傷 " + r.damage + " 點");
 			if (!r.walkProblems.isEmpty()) failures.add(r.index + "：沿路 goto 有 " + r.walkProblems.size() + " 段沒有只用走的走到：" + r.walkProblems);
 			if (r.walkDamage > 0) failures.add(r.index + "：沿路 goto 受傷 " + r.walkDamage + " 點");
 			if (!r.unsafeEnds.isEmpty()) failures.add(r.index + "：路的兩頭旁邊有踩出去會出事的格子：" + r.unsafeEnds);
 			if (!r.lowStairs.isEmpty()) failures.add(r.index + "：挖出來的階梯頭上不到 4 格：" + r.lowStairs);
-			if (r.turns[1] > 0) failures.add(r.index + "：岩石裡有垂直轉彎 " + r.turns[1] + " 次");
+			if (r.turns.dugRight() > 0) failures.add(r.index + "：岩石裡有垂直轉彎 " + r.turns.dugRight() + " 次：" + r.turns.dugAt());
 			List<Section> sandwiched = r.suspended.stream().filter(Section::sandwiched).toList();
 			if (!sandwiched.isEmpty()) failures.add(r.index + "：懸空段有 1 格寬夾在 3 格寬中間：" + sandwiched);
 		}
 		if (!portalChanged.isEmpty()) failures.add("地獄門被動到：" + portalChanged);
-		Files.writeString(out.resolve("summary.txt"), String.join("\n", failures.isEmpty() ? List.of("全部通過") : failures) + "\n");
+		List<String> lines = new ArrayList<>(failures);
+		lines.addAll(handedBack);
+		Files.writeString(out.resolve("summary.txt"), String.join("\n", lines.isEmpty() ? List.of("全部通過") : lines) + "\n");
 		check(failures.isEmpty(), String.join("；", failures));
 	}
 
@@ -377,23 +430,62 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 	private static BlockPos stepOut(TestKit k, Map<BlockPos, BlockState> portal) {
 		BlockPos cell = k.server.computeOnServer(s -> {
 			ServerLevel nether = s.getLevel(Level.NETHER);
-			BlockPos low = portal.entrySet().stream().filter(e -> e.getValue().is(Blocks.NETHER_PORTAL)).map(Map.Entry::getKey)
-				.min(Comparator.comparingInt((BlockPos p) -> p.getY()).thenComparingInt(BlockPos::getX).thenComparingInt(BlockPos::getZ)).orElseThrow();
-			Direction.Axis axis = portal.get(low).getValue(NetherPortalBlock.AXIS);
-			Direction face = axis == Direction.Axis.X ? Direction.SOUTH : Direction.EAST;
-			for (int reach = 1; reach <= 2; reach++) {
-				for (Direction d : List.of(face, face.getOpposite())) {
-					BlockPos c = low.relative(d, reach);
-					boolean open = nether.getBlockState(c).isAir() && nether.getBlockState(c.above()).isAir();
-					if (open && nether.getBlockState(c.below()).isSolidRender()) return c;
-				}
-			}
-			return null;
+			BlockPos low = lowestPortalBlock(portal);
+			Direction face = faceOf(portal.get(low));
+			return exitCell(nether, low, List.of(face, face.getOpposite()));
 		});
 		check(cell != null, "地獄那一側的門前應有站得住的格子");
 		k.cmd("execute in minecraft:the_nether run tp @p " + (cell.getX() + 0.5) + " " + cell.getY() + " " + (cell.getZ() + 0.5));
 		k.ctx.waitTicks(40);
 		return cell;
+	}
+
+	/**
+	 * 這一條路從門的哪一面起步：預設是 {@code doorstep}(門前那一格)；從它到 {@code target} 的直線(和開路同一條 {@link RoadLine})
+	 * 經過門或門框那幾欄時，目的地在門的另一面，改從另一面門前站得住的格子起步(人從門裡往那一面走出來)。另一面沒有站得住的格子時照舊用
+	 * {@code doorstep}，開路會在門前照規則停下。
+	 */
+	private static BlockPos startFor(TestKit k, Map<BlockPos, BlockState> portal, BlockPos doorstep, BlockPos target) {
+		return k.server.computeOnServer(s -> {
+			Set<Long> doorColumns = new HashSet<>();
+			for (BlockPos p : portal.keySet()) doorColumns.add(net.minecraft.world.level.ChunkPos.pack(p.getX(), p.getZ()));
+			RoadLine line = new RoadLine(new Goal.Road(doorstep.getX(), doorstep.getY(), doorstep.getZ(), target.getX(), target.getY(), target.getZ()));
+			boolean throughDoor = false;
+			for (int i = 0; i < line.size(); i++) throughDoor |= doorColumns.contains(net.minecraft.world.level.ChunkPos.pack(line.x(i), line.z(i)));
+			if (!throughDoor) return doorstep;
+			BlockPos low = lowestPortalBlock(portal);
+			Direction face = faceOf(portal.get(low));
+			// doorstep 在 face 那一面時改看反面，反之亦然
+			int side = (doorstep.getX() - low.getX()) * face.getStepX() + (doorstep.getZ() - low.getZ()) * face.getStepZ();
+			Direction other = side > 0 ? face.getOpposite() : face;
+			BlockPos cell = exitCell(s.getLevel(Level.NETHER), low, List.of(other));
+			System.out.println("[fortress] 往 " + target.toShortString() + " 的直線從 " + doorstep.toShortString() + " 會穿過門，"
+				+ (cell == null ? "門的另一面沒有站得住的格子，照舊從 " + doorstep.toShortString() + " 起步" : "改從另一面 " + cell.toShortString() + " 起步"));
+			return cell == null ? doorstep : cell;
+		});
+	}
+
+	/** 門最底下的傳送門方塊(y 最小，再取 x、z 最小)。 */
+	private static BlockPos lowestPortalBlock(Map<BlockPos, BlockState> portal) {
+		return portal.entrySet().stream().filter(e -> e.getValue().is(Blocks.NETHER_PORTAL)).map(Map.Entry::getKey)
+			.min(Comparator.comparingInt((BlockPos p) -> p.getY()).thenComparingInt(BlockPos::getX).thenComparingInt(BlockPos::getZ)).orElseThrow();
+	}
+
+	/** 傳送門方塊朝正向的那一面(門沿 X 軸立時面朝南北，沿 Z 軸時面朝東西)。 */
+	private static Direction faceOf(BlockState portalBlock) {
+		return portalBlock.getValue(NetherPortalBlock.AXIS) == Direction.Axis.X ? Direction.SOUTH : Direction.EAST;
+	}
+
+	/** 從門最底下一格往 {@code faces} 依序看一格、兩格，第一個腳與頭是空氣、腳下是實心方塊的格子；都沒有回 null。 */
+	private static BlockPos exitCell(ServerLevel nether, BlockPos low, List<Direction> faces) {
+		for (int reach = 1; reach <= 2; reach++) {
+			for (Direction d : faces) {
+				BlockPos c = low.relative(d, reach);
+				boolean open = nether.getBlockState(c).isAir() && nether.getBlockState(c.above()).isAir();
+				if (open && nether.getBlockState(c.below()).isSolidRender()) return c;
+			}
+		}
+		return null;
 	}
 
 	/** 照類別說明的固定規則挑堡壘並定出目的地。在伺服器執行緒上跑(會生成目的地那幾個區塊)。 */
@@ -494,12 +586,14 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 			long left = (deadline - System.nanoTime()) / 1_000_000_000L;
 			if (left <= 0) {
 				road.stopReason = "逾時";
+				road.stuck = true;
 				break;
 			}
 			road.calls++;
 			var reply = k.ai.call(k.ctx, "make_path", args("x", road.target.getX(), "y", road.target.getY(), "z", road.target.getZ(), "wait_sec", 1));
 			if (!reply.ok()) {
 				road.stopReason = "開不了工：" + reply.text().lines().findFirst().orElse("");
+				road.stuck = true;
 				break;
 			}
 			for (BuildGameTest.Stood f : BuildGameTest.feetWhileBusy(k, (int) left * 20)) {
@@ -508,9 +602,11 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 			if (k.ctx.computeOnClient(mc -> k.agent().tasks.hasActiveTask())) {
 				k.ai.call(k.ctx, "stop");
 				road.stopReason = "逾時";
+				road.stuck = true;
 				break;
 			}
 			String text = TestKit.untilEnds(k, reply.text(), 60);
+			road.stopText = text;
 			road.length += number(text, "length");
 			road.dug += number(text, "dug");
 			road.placed += number(text, "placed");
@@ -536,13 +632,94 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 			if (at.find()) road.stoppedAt = new BlockPos(Integer.parseInt(at.group(1)), Integer.parseInt(at.group(2)), Integer.parseInt(at.group(3)));
 			break;
 		}
-		if (!road.arrived && road.stopReason.isEmpty()) road.stopReason = "呼叫 " + MAX_CALLS + " 次還沒到";
+		if (!road.arrived && road.stopReason.isEmpty()) {
+			road.stopReason = "呼叫 " + MAX_CALLS + " 次還沒到";
+			road.stuck = true;
+		}
 		road.fillUsed = fillBefore + road.trips.stream().mapToInt(Integer::intValue).sum() - fill(k);
 		road.seconds = (System.nanoTime() - t0) / 1e9;
 		if (!road.arrived && road.stoppedAt == null) road.stoppedAt = k.myPos().immutable();
 		int[] after = k.server.computeOnServer(s -> BuildGameTest.hurtAndDeaths(k.me(s)));
 		road.damage = (after[0] - before[0]) / 10.0;
 		readLog(TestKit.since(k, mark), road, inPieces);
+	}
+
+	/**
+	 * 停下的原因和世界對不對得上(人還站在停下的地方時呼叫)。直線被擋({@code PATH_BLOCKED})時讀回報裡最主要的那一條擋法，
+	 * 用伺服器上那一格現在的方塊核對：
+	 * <ul>
+	 * <li>不准拆({@link ActionRules#RULE_NOT_ALLOWED_TO_BREAK})：那一格有方塊，而且是天然白名單以外的(當成別人的)、傳送門框，或這條路自己的地板；</li>
+	 * <li>沒有地方貼：那一格的六個鄰格都沒有碰撞箱(空氣或液體)；</li>
+	 * <li>挖不動：那一格的硬度是負的(基岩這類)或是鐵門；</li>
+	 * <li>提到水、岩漿、傳送門、門、會傷人的方塊或液體的規則：那一格有液體、傳送門、門或柵欄門、岩漿塊，或尋路判成會傷人；</li>
+	 * <li>太陡：停下的地方離目的地的高度差比水平距離大。</li>
+	 * </ul>
+	 * 另外停下的地方要站得住(和導航同一個站位定義)、腳與頭沒有岩漿，人實際就在那裡(差一格以內)。其他結案碼、其他規則都算對不上：
+	 * 對不上的那一條要人看過，能用世界核對的再補進來。
+	 */
+	private static StopCheck verifyStop(TestKit k, Road road) {
+		if (!"PATH_BLOCKED".equals(road.stopReason)) return new StopCheck(false, "結案碼 " + road.stopReason + "，不是直線被擋(PATH_BLOCKED)");
+		BlockPos at = road.stoppedAt;
+		String standing = k.server.computeOnServer(s -> {
+			ServerLevel nether = s.getLevel(Level.NETHER);
+			BlockPos me = k.me(s).blockPosition();
+			if (me.distChessboard(at) > 1) return "回報停在 " + at.toShortString() + "，人在 " + me.toShortString();
+			if (Double.isNaN(ActionRules.standSurfaceY(NavWindow.liveGrid(nether), at.getX(), at.getY(), at.getZ()))) return "停下的 " + at.toShortString() + " 站不住";
+			if (!nether.getFluidState(at).isEmpty() || !nether.getFluidState(at.above()).isEmpty()) return "停下的 " + at.toShortString() + " 腳或頭有液體";
+			return null;
+		});
+		if (standing != null) return new StopCheck(false, standing);
+		Matcher steep = TOO_STEEP.matcher(road.stopText);
+		if (steep.find()) {
+			int rise = Math.abs(road.target.getY() - at.getY());
+			int across = Math.max(Math.abs(road.target.getX() - at.getX()), Math.abs(road.target.getZ() - at.getZ()));
+			String what = "太陡：高度差 " + rise + "、水平 " + across;
+			return new StopCheck(rise > across, what);
+		}
+		Matcher b = BLOCKED.matcher(road.stopText);
+		if (!b.find()) return new StopCheck(false, "回報裡找不到擋住的那一格：" + firstLine(road.stopText));
+		String rule = b.group(1);
+		BlockPos cell = new BlockPos(Integer.parseInt(b.group(2)), Integer.parseInt(b.group(3)), Integer.parseInt(b.group(4)));
+		BlockState state = k.server.computeOnServer(s -> s.getLevel(Level.NETHER).getBlockState(cell));
+		boolean natural = k.ctx.computeOnClient(mc -> k.agent().guard.isNatural(state));
+		return k.server.computeOnServer(s -> blockedMatchesWorld(s.getLevel(Level.NETHER), road, rule, cell, state, natural));
+	}
+
+	/** {@link #verifyStop} 的方塊那一段：回報說 {@code cell} 被 {@code rule} 擋下，世界裡那一格是不是這樣。 */
+	private static StopCheck blockedMatchesWorld(ServerLevel nether, Road road, String rule, BlockPos cell, BlockState state, boolean natural) {
+		String what = rule + " at " + cell.toShortString() + " = " + describe(nether, cell);
+		if (rule.equals(ActionRules.RULE_NOT_ALLOWED_TO_BREAK)) {
+			boolean frame = RuleGuard.isPortalFrame(nether, cell.getX(), cell.getY(), cell.getZ(), state);
+			boolean ownFloor = road.placedCells.contains(cell) || road.route.contains(cell.above());
+			return new StopCheck(!state.isAir() && (!natural || frame || ownFloor),
+				what + (frame ? "(傳送門框)" : ownFloor ? "(這條路自己的地板)" : natural ? "(天然方塊)" : "(白名單以外)"));
+		}
+		if (rule.contains("nothing to attach to")) {
+			List<String> around = new ArrayList<>();
+			boolean face = false;
+			for (Direction d : Direction.values()) {
+				BlockPos n = cell.relative(d);
+				face |= solid(nether, n);
+				around.add(d.getName() + "=" + describe(nether, n));
+			}
+			return new StopCheck(!face, what + " 六個鄰格 " + around);
+		}
+		if (rule.startsWith("unbreakable")) return new StopCheck(state.getDestroySpeed(nether, cell) < 0 || state.is(Blocks.IRON_DOOR), what);
+		if (Stream.of("water", "lava", "portal", "door", "harmful", "liquid", "magma").anyMatch(rule::contains)) {
+			boolean hazard = !state.getFluidState().isEmpty() || state.is(Blocks.NETHER_PORTAL) || state.is(Blocks.MAGMA_BLOCK)
+				|| state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock || state.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock
+				|| NavWindow.liveGrid(nether).cell(cell.getX(), cell.getY(), cell.getZ()).isHarmful();
+			return new StopCheck(hazard, what);
+		}
+		return new StopCheck(false, "這條規則還沒有對應的世界核對：" + what);
+	}
+
+	/** 一格的方塊名稱，有液體時連液體一起寫(例：{@code air}、{@code lava level=8})。 */
+	private static String describe(ServerLevel level, BlockPos pos) {
+		BlockState st = level.getBlockState(pos);
+		String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock()).getPath();
+		var fluid = st.getFluidState();
+		return fluid.isEmpty() ? name : name + " level=" + fluid.getAmount();
 	}
 
 	/**
@@ -630,9 +807,11 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 	 * 開完之後走過的路轉彎的次數 {垂直轉彎, 岩石裡的垂直轉彎, 45 度轉彎}：相鄰兩段水平移動的方向夾 90 度(含以上)或 45 度。
 	 * 岩石裡的是轉彎處(腳或頭)是這條路挖開的，而且開路的規則不放行：轉彎內側的另一個轉角有實心方塊(人沒辦法斜切過去)，
 	 * 也沒有水、岩漿或挖不動的方塊(同導航的 {@code Pathfinder.zigzagInRock}；開路的規格：必須是 0)。
+	 * 每一次岩石裡的垂直轉彎記一筆：轉彎那一格、前一步與後一步的方向(例：{@code E→N})、轉彎前一格到轉彎後一格三個位置、擋住斜切的那一格。
 	 */
-	private static int[] turns(ServerLevel level, Road r) {
-		int[] n = new int[3];
+	private static Turns turns(ServerLevel level, Road r) {
+		int right = 0, dugRight = 0, diagonal = 0;
+		List<String> dugAt = new ArrayList<>();
 		int[] prev = null;
 		BlockPos before = null;
 		for (int i = 1; i < r.route.size(); i++) {
@@ -642,24 +821,39 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 			if (dir[0] == 0 && dir[1] == 0) continue;
 			if (prev != null && (dir[0] != prev[0] || dir[1] != prev[1])) {
 				if (dir[0] * prev[0] + dir[1] * prev[1] > 0) {
-					n[2]++;
+					diagonal++;
 				} else {
-					n[0]++;
+					right++;
 					boolean dug = r.dugCells.contains(a) || r.dugCells.contains(a.above());
 					BlockPos corner = before.offset(dir[0], 0, dir[1]);
 					boolean open = true, exempt = false;
+					BlockPos blocking = null;
 					for (int y = Math.min(before.getY(), b.getY()); y <= Math.max(before.getY(), b.getY()) + 1; y++) {
 						BlockPos c = new BlockPos(corner.getX(), y, corner.getZ());
+						if (solid(level, c) && blocking == null) blocking = c;
 						open &= !solid(level, c);
 						exempt |= undiggable(level, c);
 					}
-					if (dug && !open && !exempt) n[1]++;
+					if (dug && !open && !exempt) {
+						dugRight++;
+						dugAt.add(compact(a) + " " + compass(prev) + "→" + compass(dir) + " (" + compact(before) + " → " + compact(a) + " → " + compact(b)
+							+ ", corner " + compact(blocking) + "=" + describe(level, blocking) + ")");
+					}
 				}
 			}
 			prev = dir;
 			before = a;
 		}
-		return n;
+		return new Turns(right, dugRight, diagonal, dugAt);
+	}
+
+	/** 水平一步的方向(東西南北與斜向，例：{@code NE})。 */
+	private static String compass(int[] dir) {
+		return (dir[1] < 0 ? "N" : dir[1] > 0 ? "S" : "") + (dir[0] > 0 ? "E" : dir[0] < 0 ? "W" : "");
+	}
+
+	private static String compact(BlockPos p) {
+		return p.getX() + "," + p.getY() + "," + p.getZ();
 	}
 
 	/**
@@ -860,6 +1054,7 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 		line(sb, "arrived", r.arrived);
 		if (!r.arrived) {
 			line(sb, "stop_reason", r.stopReason);
+			line(sb, "stop_check", r.stuck ? "stuck" : r.stopCheck);
 			line(sb, "stopped_at", r.stoppedAt == null ? "" : r.stoppedAt.toShortString());
 			line(sb, "left_to_target", r.stoppedAt == null ? "" : Math.round(straight(r.stoppedAt, r.target)));
 		}
@@ -880,9 +1075,10 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 		}
 		line(sb, "ups", ups);
 		line(sb, "downs", downs);
-		line(sb, "right_turns", r.turns[0]);
-		line(sb, "dug_right_turns", r.turns[1]);
-		line(sb, "diagonal_turns", r.turns[2]);
+		line(sb, "right_turns", r.turns.right());
+		line(sb, "dug_right_turns", r.turns.dugRight());
+		line(sb, "dug_right_turn_at", r.turns.dugAt());
+		line(sb, "diagonal_turns", r.turns.diagonal());
 		line(sb, "low_stairs", r.lowStairs);
 		line(sb, "pave_blocks", r.paveBlocks);
 		List<Integer> ticks = r.paveTicks.stream().sorted().toList();
