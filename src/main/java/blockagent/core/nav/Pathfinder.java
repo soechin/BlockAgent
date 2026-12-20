@@ -36,6 +36,12 @@ public final class Pathfinder {
 	static final double SECOND_PASS_WEIGHT = 5.0;
 	/** 往上蓋的路再找一次最多多展開幾個節點(實測調校，同上一項：等於最多多等 6 tick)。 */
 	static final int SECOND_PASS_NODES = 3_000;
+	/**
+	 * 要挖的路再找一次最便宜的路最多多展開幾個節點(實測調校：全部離線測試裡，這一輪找到更便宜的路只有一次，
+	 * 用了 4,795 個節點(OwnNavDigTest 的鐵門屋)；其餘不是證明先找到的就是最便宜，就是用完剩下的額度也沒找到。
+	 * 取 5,000，等於最多多等 10 tick；原本是把剩下的額度用完，最多多等約 28 tick)。
+	 */
+	static final int DIG_SECOND_PASS_NODES = 5_000;
 
 	/**
 	 * 開放挖放的搜尋先照下界版的估計值展開幾個節點，還沒找到才換成施工估計(實測調校：{@code NavExperimentsTest} 的坍塌礦道，
@@ -77,7 +83,8 @@ public final class Pathfinder {
 	/** 建立可分次推進的搜尋工作階段。 */
 	public static Session start(NavGrid grid, int startX, int startY, int startZ,
 								Goal goal, PathRules rules, int availableScaffold, SearchConfig config) {
-		return new Session(grid, startX, startY, startZ, goal, rules, Math.max(0, availableScaffold), config, Mode.SEARCH);
+		return new Session(grid, startX, startY, startZ, goal, rules, Math.max(0, availableScaffold), config, Mode.SEARCH, null,
+			Double.POSITIVE_INFINITY);
 	}
 
 	/** 照規則與啟用的驅動，這次搜尋有沒有任何開闢新通道的移動可用。 */
@@ -108,7 +115,7 @@ public final class Pathfinder {
 		SearchConfig noCap = config.withDetourCap(false, 1.0, Double.POSITIVE_INFINITY)
 			.withDiagnosticRelaxation(false);
 		Session s = new Session(grid, startX, startY, startZ, goal, rules, Math.max(0, availableScaffold), noCap,
-			allowNewPassage ? Mode.EXACT : Mode.EXACT_EXISTING);
+			allowNewPassage ? Mode.EXACT : Mode.EXACT_EXISTING, null, Double.POSITIVE_INFINITY);
 		return s.runToCompletion();
 	}
 
@@ -169,6 +176,16 @@ public final class Pathfinder {
 		private ConstructionEstimate construction;
 		/** 已經換成施工估計(先照下界版展開 {@link #PHASE_TWO_EXACT_NODES} 個節點還沒找到)。 */
 		private boolean constructionActive;
+		/** 挖掘下界場；開放挖放的搜尋先照下界版展開 {@link #PHASE_TWO_EXACT_NODES} 個節點還沒找到才建，附屬搜尋沿用主搜尋建好的。 */
+		private DigField digField;
+		/** 估計值加上 {@link #digField}(建好、而且不是到處都是 0)。 */
+		private boolean digFieldOn;
+		/** 正在分次建 {@link #digField}。 */
+		private boolean buildingField;
+		/** 已經做過「下界版展開夠多還沒找到」的切換。 */
+		private boolean lateSwitched;
+		/** 只找比這更便宜的路(再找一次最便宜的路時是先找到的那條的成本)：估計值是下界，f 不比它小的節點不必展開。 */
+		private final double costBound;
 		/** 起點到目標的估計值(下界版)。 */
 		private final double startH;
 		/** 根節點的估計值(換成施工估計之後和 {@link #startH} 不同)。 */
@@ -207,8 +224,12 @@ public final class Pathfinder {
 		private SearchResult firstPass;
 
 		Session(NavGrid grid, int startX, int startY, int startZ, Goal goal,
-				PathRules rules, int availableScaffold, SearchConfig config, Mode mode) {
+				PathRules rules, int availableScaffold, SearchConfig config, Mode mode, DigField field, double costBound) {
 			this.mode = mode;
+			this.costBound = costBound;
+			this.digField = field;
+			// 找最便宜的路一開始就用主搜尋建好的場(它是下界，找到的仍是最便宜的)
+			this.digFieldOn = mode == Mode.CHEAPEST && field != null && field.done() && !field.trivial();
 			this.grid = grid;
 			this.startX = startX;
 			this.startY = startY;
@@ -301,6 +322,17 @@ public final class Pathfinder {
 					finished = concludeBudgetExhausted();
 					break;
 				}
+				if (buildingField) {
+					int used = digField.advance(Math.min(quota - doneThisStep, config.totalNodeBudget() - totalExpanded));
+					doneThisStep += used;
+					totalExpanded += used;
+					phase2Expanded += used;
+					if (digField.done()) {
+						buildingField = false;
+						switchLate();
+					}
+					continue;
+				}
 				Node cur = open.poll();
 				if (cur == null) {
 					handlePhaseExhausted();
@@ -329,11 +361,19 @@ public final class Pathfinder {
 					continue;
 				}
 
-				// 下界版在這麼多節點內沒有找到路：換成施工估計，從起點重新展開
-				if (construction != null && !constructionActive && phase2Expanded >= PHASE_TWO_EXACT_NODES) {
-					constructionActive = true;
-					restart();
-					continue;
+				// 下界版在這麼多節點內沒有找到路：建挖掘下界場、換上施工估計，從起點重新展開
+				if (!lateSwitched && phase == 2 && phase2Expanded >= PHASE_TWO_EXACT_NODES && (mode == Mode.SEARCH || mode == Mode.DIAGNOSTIC)) {
+					lateSwitched = true;
+					if (digField == null && !config.allowBudgetPartial()) {
+						digField = DigField.prepare(grid, goal, rules);
+					}
+					if (digField != null && !digField.done()) {
+						// 建好之後才決定要不要重來：沒有改變任何估計值時這個節點照常展開
+						open.add(cur);
+						buildingField = true;
+						continue;
+					}
+					if (switchLate()) continue;
 				}
 
 				totalExpanded++;
@@ -372,6 +412,9 @@ public final class Pathfinder {
 					if (isDominated(nKey, nextUsed, ng)) continue;
 
 					double nh = evalH(st.toX(), st.toY(), st.toZ());
+					// 挖掘下界場是無限大：不挖穿挖不動的方塊就到不了，不必展開
+					if (digFieldOn && nh == Double.POSITIVE_INFINITY) continue;
+					if (ng + nh >= costBound - EPS) continue;
 					if (phase == 1 && ng + nh > phase1Cap + EPS) {
 						phase1PrunedByCap = true;
 						continue;
@@ -384,6 +427,24 @@ public final class Pathfinder {
 				}
 			}
 			return finished;
+		}
+
+		/**
+		 * 下界版展開夠多還沒找到之後換估計值：挖掘下界場建好而且不是到處都是 0 就加上，有施工估計就換上；有任何改變時從起點重來。
+		 * 回傳有沒有重來。
+		 */
+		private boolean switchLate() {
+			boolean changed = false;
+			if (digField != null && digField.done() && !digField.trivial()) {
+				digFieldOn = true;
+				changed = true;
+			}
+			if (construction != null) {
+				constructionActive = true;
+				changed = true;
+			}
+			if (changed) restart();
+			return changed;
 		}
 
 		private void handlePhaseExhausted() {
@@ -439,7 +500,7 @@ public final class Pathfinder {
 					.withDrivers(EnumSet.allOf(MoveKind.class))
 					.withDiagnosticRelaxation(false)
 					.withPartial(false, false);
-				beginSide(Side.DRIVERS, Mode.DIAGNOSTIC, relaxed, availableScaffold);
+				beginSide(Side.DRIVERS, Mode.DIAGNOSTIC, relaxed, availableScaffold, Double.POSITIVE_INFINITY);
 				return;
 			}
 			afterDriverDiagnostic();
@@ -448,7 +509,7 @@ public final class Pathfinder {
 		private void afterDriverDiagnostic() {
 			if (rej.missingMaterial > 0 && config.enableDiagnosticRelaxation()) {
 				SearchConfig sameDrivers = config.withDiagnosticRelaxation(false).withPartial(false, false);
-				beginSide(Side.MATERIALS, Mode.DIAGNOSTIC, sameDrivers, availableScaffold + DIAGNOSTIC_EXTRA_SCAFFOLD);
+				beginSide(Side.MATERIALS, Mode.DIAGNOSTIC, sameDrivers, availableScaffold + DIAGNOSTIC_EXTRA_SCAFFOLD, Double.POSITIVE_INFINITY);
 				return;
 			}
 			finished = buildResult(SearchResult.Status.NO_PATH, noPathPhase, phase1StopReason, List.of(), 0.0, Set.of());
@@ -462,7 +523,8 @@ public final class Pathfinder {
 		/**
 		 * 施工估計找到路之後再找一次：施工估計找得快，但不是下界，找到的不一定最便宜。回傳有沒有開始找。
 		 * <ul>
-		 *   <li>路上要挖：動手前把剩下的額度都拿來照下界版找最便宜的路(挖一格的代價遠高於多等一秒)。</li>
+		 *   <li>路上要挖：動手前照下界版找最便宜的路(挖一格的代價遠高於多等一秒)，最多 {@link #DIG_SECOND_PASS_NODES} 個節點；
+		 *       只找比先找到的更便宜的路，估計值也加上主搜尋建好的挖掘下界場，所以多半很快就證明先找到的就是最便宜的。</li>
 		 *   <li>只是往上蓋(會沿著目標那一柱直直墊上去)：換成原估計值乘 {@link #SECOND_PASS_WEIGHT}、
 		 *       在剩餘預算內最多 {@link #SECOND_PASS_NODES} 個節點。</li>
 		 * </ul>
@@ -473,12 +535,13 @@ public final class Pathfinder {
 			boolean digs = digs(found);
 			if (!digs && !construction.buildsUpFrom(startY)) return false;
 			int left = config.totalNodeBudget() - totalExpanded;
-			int nodes = digs ? left : Math.min(SECOND_PASS_NODES, left);
+			int nodes = Math.min(digs ? DIG_SECOND_PASS_NODES : SECOND_PASS_NODES, left);
 			if (nodes <= 0) return false;
 			firstPass = found;
 			SearchConfig cfg = config.withBudget(nodes, config.perTickNodeQuota())
 				.withDiagnosticRelaxation(false).withPartial(false, false);
-			beginSide(Side.SECOND_PASS, digs ? Mode.CHEAPEST : Mode.SECOND_PASS, cfg, availableScaffold);
+			beginSide(Side.SECOND_PASS, digs ? Mode.CHEAPEST : Mode.SECOND_PASS, cfg, availableScaffold,
+				digs ? found.totalCost() : Double.POSITIVE_INFINITY);
 			return true;
 		}
 
@@ -489,9 +552,10 @@ public final class Pathfinder {
 			return false;
 		}
 
-		private void beginSide(Side kind, Mode sideMode, SearchConfig cfg, int scaffold) {
+		private void beginSide(Side kind, Mode sideMode, SearchConfig cfg, int scaffold, double bound) {
 			sideKind = kind;
-			side = new Session(grid, startX, startY, startZ, goal, rules, scaffold, cfg, sideMode);
+			DigField shared = digField != null && digField.done() ? digField : null;
+			side = new Session(grid, startX, startY, startZ, goal, rules, scaffold, cfg, sideMode, shared, bound);
 			if (side.isDone()) finishSide();
 		}
 
@@ -558,11 +622,19 @@ public final class Pathfinder {
 		}
 
 		private void considerApproachCandidate(Node node) {
-			if (node.parent == null || node.committed || node.h >= startH - EPS) return;
+			if (node.parent == null || node.committed || approachH(node) >= startH - EPS) return;
 			Node best = bestApproachNode;
-			if (best != null && (node.h > best.h || (node.h == best.h && node.g >= best.g))) return;
+			if (best != null && (approachH(node) > approachH(best) || (approachH(node) == approachH(best) && node.g >= best.g))) return;
 			if (!isValidPartialStop(node)) return;
 			bestApproachNode = node;
+		}
+
+		/**
+		 * 先安全靠近比的「離目標多近」：挖掘下界場加上去之後，地表上的格子多半都多了差不多的挖掘成本，和出發時(沒有加)的估計值比不出遠近，
+		 * 所以這時只比走路的下界。
+		 */
+		private double approachH(Node node) {
+			return digFieldOn ? heuristic.estimate(node.x, node.y, node.z) : node.h;
 		}
 
 		private boolean isValidPartialStop(Node node) {
@@ -594,7 +666,11 @@ public final class Pathfinder {
 			if (zeroHeuristic) return 0.0;
 			double base = heuristic.estimate(x, y, z);
 			if (mode == Mode.SECOND_PASS) return base * SECOND_PASS_WEIGHT;
-			return phase == 2 && constructionActive ? construction.estimate(x, y, z, base) : base;
+			double h = digFieldOn ? base + digField.at(x, y, z) : base;
+			if (phase != 2 || !constructionActive) return h;
+			// 施工估計照垂直施工估，深過場的範圍的目標靠它；兩者取大
+			double c = construction.estimate(x, y, z, base);
+			return digFieldOn ? Math.max(c, h) : c;
 		}
 
 		private long nextSeq() {

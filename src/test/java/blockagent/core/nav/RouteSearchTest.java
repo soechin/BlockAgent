@@ -2,15 +2,20 @@ package blockagent.core.nav;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Supplier;
+import java.util.zip.GZIPInputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -86,7 +91,8 @@ class RouteSearchTest {
 
 	/**
 	 * 沒有准許先靠近的規則下，正式入口交出來的就是正向搜尋的結果。不遠的現成通道走得到而且不挖不放；
-	 * 預算內找不到的(門在一百格外、大迷宮、封死的石屋)照實回報預算用完，一格都不動，不說成無路。
+	 * 預算內找不到的(門在一百格外、大迷宮、封死的長屋)照實回報預算用完，一格都不動，不說成無路。
+	 * 封死的小屋非挖不可，挖開牆上一個人高的洞進去。
 	 */
 	@Test
 	void handsOverTheForwardSearchAndLeavesTerrainAloneWhenTheBudgetRunsOut() {
@@ -122,11 +128,16 @@ class RouteSearchTest {
 		}
 		// 手上沒有墊腳材料、門在一百格外或根本沒有門：預算內找不到，不能說成無路，也不動地形
 		for (String name : List.of("house_door_100", "house_door_150", "wall3_gate_100", "wall3_gate_-100", "castle6x4_gate_100",
-			"gate_unloaded", "house_unloaded", "cave_large", "house_sealed", "sealed_hut")) {
+			"gate_unloaded", "house_unloaded", "cave_large", "house_sealed")) {
 			Run r = runs.get(name);
 			assertFalse(r.status() == SearchResult.Status.NO_PATH, name);
 			assertEquals(0, r.changes(), name);
 		}
+		// 封死的小屋：沒有門，挖開牆上腳與頭兩格進去，不墊
+		Run hut = runs.get("sealed_hut");
+		assertEquals(SearchResult.Status.REACHED, hut.status());
+		assertEquals(2, hut.result().breakCount());
+		assertEquals(0, hut.result().placeCount());
 	}
 
 	/** 分幾次推進都得到同一個結果、同樣的各路展開數。 */
@@ -417,6 +428,95 @@ class RouteSearchTest {
 			int horizontal = Math.abs(goal.x()) + Math.abs(goal.z());
 			assertTrue(r.changes() <= 2 * vertical + horizontal + 4, s.name() + " 挖放太多：" + r.changes());
 		}
+	}
+
+	/**
+	 * 目標埋在地下或被方塊蓋住、非挖不可(實玩的挖礦與撿掉落物)：起點腳下 2、5、8 格深的礦、牆上一格深的凹槽、樹冠底下，
+	 * 以及實玩一次預算用完的傾印({@code buried-ore-1283}：礦在腳下兩格外，原本 15,000 個節點用完)。
+	 * 挖一格的加價進了估計值，地表不必全部展開一遍：都在預算內找到，交出來的路要通過重查，只挖必要的格子。
+	 */
+	@Test
+	void digsToBuriedTargetsWithinBudget() throws IOException {
+		PathRules free = PathRules.FREE;
+		List<Scenario> picked = new ArrayList<>();
+		for (int depth : new int[]{2, 5, 8}) {
+			picked.add(new Scenario("ore_below_" + depth, () -> thickGround(30), new Goal.Beside(0, -depth, 0), free, 64, false));
+		}
+		picked.add(new Scenario("notch", RouteSearchTest::notchInAWall, new Goal.Near(3, 1, 0, 0), free, 64, false));
+		picked.add(new Scenario("under_canopy", () -> canopy(10), new Goal.Near(10, 1, 0, 0), free, 64, false));
+		picked.add(new Scenario("near_canopy", () -> canopy(10), new Goal.Near(10, 1, 0, 1), free, 64, false));
+
+		System.out.printf(Locale.ROOT, "%-15s %-17s %5s %6s %8s %4s %4s%n", "scenario", "status", "wait", "fwd", "cost", "brk", "plc");
+		for (Scenario s : picked) {
+			Run r = run(s);
+			System.out.printf(Locale.ROOT, "%-15s %-17s %5d %6d %8.1f %4d %4d%n", s.name(), r.status(), r.rounds(), r.tally().forward(),
+				r.result().totalCost(), r.result().breakCount(), r.result().placeCount());
+			assertEquals(SearchResult.Status.REACHED, r.status(), s.name());
+			assertTrue(PathValidator.isValid(s.grid().get(), r.result().steps(), s.rules(), SearchConfig.defaults(), s.scaffold()),
+				s.name());
+		}
+		// 腳下的礦：正下方一路挖下去，挖的格數就是深度，不墊
+		for (int depth : new int[]{2, 5, 8}) {
+			Run r = run(picked.get(List.of(2, 5, 8).indexOf(depth)));
+			assertEquals(depth, r.result().breakCount(), "ore_below_" + depth);
+			assertEquals(0, r.result().placeCount(), "ore_below_" + depth);
+		}
+
+		SearchDump.Snapshot dump = SearchDump.fromJson(readDump("buried-ore-1283"));
+		RouteSearch search = RouteSearch.start(dump.grid(), dump.startX(), dump.startY(), dump.startZ(), dump.goal(), dump.rules(),
+			dump.availableScaffold(), dump.config());
+		int rounds = 0;
+		while (!search.isDone()) {
+			search.step(ROUND);
+			rounds++;
+		}
+		SearchResult r = search.result();
+		System.out.printf(Locale.ROOT, "%-15s %-17s %5d %6d %8.1f %4d %4d%n", "buried-ore-1283", r.status(), rounds, search.tally().forward(),
+			r.totalCost(), r.breakCount(), r.placeCount());
+		assertEquals(SearchResult.Status.REACHED, r.status(), "buried-ore-1283");
+		assertTrue(PathValidator.isValid(dump.grid(), r.steps(), dump.rules(), dump.config(), dump.availableScaffold()), "buried-ore-1283");
+	}
+
+	/**
+	 * 開闊地上的路不必挖：目標附近不挖就走得到一大片地方時，挖掘下界場到處都是 0，不改變估計值。
+	 * 繞牆走到門(門在 5、15、30 格外)的路與精確的 Dijkstra 一樣便宜。
+	 */
+	@Test
+	void openGroundRoutesStayTheCheapest() {
+		SearchConfig exactCfg = SearchConfig.defaults().withBudget(2_000_000, 2_000_000);
+		for (int gateAt : new int[]{5, 15, 30}) {
+			Scenario s = new Scenario("wall_gate_" + gateAt, () -> wallWithGate(3, gateAt), new Goal.Beside(7, 1, 0), PathRules.FREE, 64, true);
+			Run r = run(s);
+			SearchResult exact = Pathfinder.dijkstra(s.grid().get(), 0, 1, 0, s.goal(), s.rules(), s.scaffold(), exactCfg, true);
+			System.out.printf(Locale.ROOT, "[open-ground] %s status=%s fwd=%d cost=%.1f exact=%.1f brk=%d plc=%d%n", s.name(), r.status(),
+				r.tally().forward(), r.result().totalCost(), exact.totalCost(), r.result().breakCount(), r.result().placeCount());
+			assertEquals(SearchResult.Status.REACHED, r.status(), s.name());
+			assertEquals(SearchResult.Status.REACHED, exact.status(), s.name());
+			assertEquals(exact.totalCost(), r.result().totalCost(), 1e-6, s.name());
+		}
+	}
+
+	private static String readDump(String name) throws IOException {
+		String path = "/blockagent/nav/dumps/" + name + ".search.json.gz";
+		try (InputStream in = RouteSearchTest.class.getResourceAsStream(path)) {
+			assertNotNull(in, "找不到 " + path);
+			return new String(new GZIPInputStream(in).readAllBytes(), StandardCharsets.UTF_8);
+		}
+	}
+
+	/** 厚地層上一道三格厚、兩格高的石牆，牆面正中挖進去一格深的凹槽(在 x=3)。 */
+	private static SyntheticGrid notchInAWall() {
+		SyntheticGrid g = thickGround(30);
+		g.fill(2, 1, -2, 4, 2, 2, Cell.solid(15.0, true, true));
+		g.air(3, 1, 0);
+		return g;
+	}
+
+	/** 厚地層上一片 5×5、離地一格的樹冠(兩層樹葉)，中心在 x={@code at}：樹冠底下只有一格高，站不進去。 */
+	private static SyntheticGrid canopy(int at) {
+		SyntheticGrid g = thickGround(30);
+		g.fill(at - 2, 2, -2, at + 2, 3, 2, Cell.solid(4.0, true, true));
+		return g;
 	}
 
 	/**

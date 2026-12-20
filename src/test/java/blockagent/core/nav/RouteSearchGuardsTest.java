@@ -201,8 +201,9 @@ class RouteSearchGuardsTest {
 	}
 
 	/**
-	 * 一小片地板上一間挖不動、沒有門的房間。不准挖放時無路是查完的結論；准放但沒有材料時，
-	 * 「多給材料到不到得了」在預算內查不完(可以一直往外搭)，照樣回報無路，但要帶著沒查完的記號。
+	 * 一小片地板上一間挖不動、沒有門的房間。不准挖放時無路是查完的結論；准挖准放時挖掘下界場算得出牆挖不穿、
+	 * 外面到處都進不去，多給材料也一樣，同樣是查完的結論。牆上換成一格高兩格的岩漿時，估計值看得到這個缺口
+	 * (岩漿不必挖)，搜尋卻不走進岩漿：「多給材料到不到得了」在預算內查不完(可以一直往外搭)，照樣回報無路，但要帶著沒查完的記號。
 	 */
 	@Test
 	void noPathSaysWhenTheFollowUpCheckDidNotFinish() {
@@ -218,8 +219,13 @@ class RouteSearchGuardsTest {
 
 		SearchResult builder = route(g, goal, PathRules.FREE, 0, SearchConfig.defaults(), null);
 		assertEquals(SearchResult.Status.NO_PATH, builder.status());
-		assertTrue(builder.undiagnosed(), "多給材料的檢查沒查完要說出來");
-		assertTrue(NavOutcome.fromSearch(1L, builder).detail().contains("could not tell"), NavOutcome.fromSearch(1L, builder).detail());
+		assertFalse(builder.undiagnosed(), "牆挖不穿：多給材料也進不去，查得完");
+
+		g.lava(8, 1, 0).lava(8, 2, 0);
+		SearchResult leaky = route(g, goal, PathRules.FREE, 0, SearchConfig.defaults(), null);
+		assertEquals(SearchResult.Status.NO_PATH, leaky.status());
+		assertTrue(leaky.undiagnosed(), "多給材料的檢查沒查完要說出來");
+		assertTrue(NavOutcome.fromSearch(1L, leaky).detail().contains("could not tell"), NavOutcome.fromSearch(1L, leaky).detail());
 	}
 
 	/**

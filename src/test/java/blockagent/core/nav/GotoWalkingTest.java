@@ -27,9 +27,10 @@ class GotoWalkingTest {
 
 	/**
 	 * 還沒達成的場景，都是「搜尋額度用完」：八格寬的裂縫要搭的橋太長，在額度內比不完；
-	 * 另外三個要回報到不了，得先確定怎麼走都走不到，而四面都是開闊地時這件事在額度內確定不了。
+	 * 另外兩個要回報到不了，得先確定怎麼走都走不到，而四面都是開闊地時這件事在額度內確定不了
+	 * (挖不動的保險庫不算：挖掘下界場算得出它的外面到處都進不去)。
 	 */
-	private static final Set<String> NOT_YET = Set.of("chasm_8", "chasm_no_blocks", "bedrock_vault", "tower_no_blocks");
+	private static final Set<String> NOT_YET = Set.of("chasm_8", "chasm_no_blocks", "tower_no_blocks");
 
 	/** 一趟走下來的結果：最後一段的狀態、接了幾段、等了幾輪、走了幾步、放了與挖了幾格。 */
 	record Trip(SearchResult.Status status, int legs, int rounds, int steps, int places, int breaks) {

@@ -81,6 +81,72 @@ class NavExperimentsTest {
 		Map.entry("hills_geared_trek", new MapExpectation(SearchResult.Status.PARTIAL, 0, 0)),
 		Map.entry("path_prefers_gate_over_pillaring_and_tracks_scaffold", MapExpectation.walks()));
 
+	/**
+	 * 量測：真的方塊分類({@link NavWindow})上，腳下埋著礦、非挖不可的搜尋每 tick 的耗時(挖掘下界場分幾個 tick 建，
+	 * 運算量照 {@code DigField.CELLS_PER_NODE} 換成節點算進配額)，對照只走不挖、繞過長牆的搜尋。
+	 * 不設耗時門檻(看機器負載)，數字印在標準輸出；礦在地表下 2、5、8 格時都要在預算內找到。
+	 */
+	@Test
+	void buriedOreTickLatency() {
+		TaskHarness h = new TaskHarness();
+		FakeClient fc = new FakeClient(h);
+		try {
+			for (int y = 30; y <= 63; y++) {
+				fc.floor(-48, -48, 48, 48, y, y == 63 ? Blocks.GRASS_BLOCK : y > 59 ? Blocks.DIRT : Blocks.STONE);
+			}
+			fc.give(0, Items.IRON_PICKAXE, 1);
+			fc.give(1, Items.IRON_SHOVEL, 1);
+			PathPolicy policy = new PathPolicy(PathRules.FREE, (x, y, z) -> false,
+				(x, y, z, st) -> true, List.of(), Map.of(), List.of(), false);
+			SearchConfig cfg = SearchConfig.defaults();
+			for (int rep = 0; rep < 3; rep++) {
+				for (int depth : new int[]{2, 5, 8}) {
+					NavWindow win = new NavWindow(fc.level, policy, null, CellClassifier.snapshotTools(fc.player), Map.of());
+					RouteSearch session = RouteSearch.start(win, 0, 64, 0, new Goal.Beside(0, 64 - depth, 0), PathRules.FREE, 64, cfg);
+					double[] ms = new double[64];
+					int ticks = 0;
+					while (!session.isDone()) {
+						long t0 = System.nanoTime();
+						session.step(cfg.perTickNodeQuota());
+						if (ticks < ms.length) ms[ticks] = (System.nanoTime() - t0) / 1_000_000.0;
+						ticks++;
+					}
+					SearchResult res = session.result();
+					assertEquals(SearchResult.Status.REACHED, res.status(), "depth=" + depth);
+					// 站在礦上方那一格就碰得到礦：挖開深度少一格
+					assertEquals(depth - 1, res.breakCount(), "depth=" + depth);
+					if (rep == 2) {
+						System.out.printf(Locale.ROOT, "[buried-ore] depth=%d exp=%d ticks=%d tick_ms=%s%n", depth, session.tally().forward(),
+							ticks, Arrays.toString(Arrays.stream(ms, 0, Math.min(ticks, ms.length)).map(v -> Math.round(v * 100) / 100.0).toArray()));
+					}
+				}
+			}
+			for (int z = -48; z <= 48; z++) {
+				for (int y = 64; y <= 66; y++) fc.block(new BlockPos(6, y, z), Blocks.STONE);
+			}
+			fc.block(new BlockPos(6, 64, 40), Blocks.AIR);
+			fc.block(new BlockPos(6, 65, 40), Blocks.AIR);
+			for (int rep = 0; rep < 3; rep++) {
+				NavWindow win = new NavWindow(fc.level, policy, null, CellClassifier.snapshotTools(fc.player), Map.of());
+				RouteSearch session = RouteSearch.start(win, 0, 64, 0, new Goal.Block(9, 64, 0), PathRules.FREE.walkOnly(), 0, cfg);
+				double[] ms = new double[64];
+				int ticks = 0;
+				while (!session.isDone()) {
+					long t0 = System.nanoTime();
+					session.step(cfg.perTickNodeQuota());
+					if (ticks < ms.length) ms[ticks] = (System.nanoTime() - t0) / 1_000_000.0;
+					ticks++;
+				}
+				if (rep == 2) {
+					System.out.printf(Locale.ROOT, "[buried-ore] walk_around_wall exp=%d ticks=%d tick_ms=%s%n", session.tally().forward(), ticks,
+						Arrays.toString(Arrays.stream(ms, 0, Math.min(ticks, ms.length)).map(v -> Math.round(v * 100) / 100.0).toArray()));
+				}
+			}
+		} finally {
+			FakeClient.release();
+		}
+	}
+
 	// ---- M1 & M2：專案地圖離線驗證 + 單執行緒吞吐量與每 tick 配額耗時量測 ----
 
 	@Test
