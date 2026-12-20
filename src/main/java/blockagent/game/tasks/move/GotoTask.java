@@ -290,11 +290,16 @@ public final class GotoTask extends Task {
 			|| why.reason() == NavOutcome.Reason.PARTIAL_LOOP || why.reason() == NavOutcome.Reason.UNLOADED_CHUNK);
 		if (!navReachedLimit) {
 			if (startShoreExit(mc)) return shoreWalk();
-			if (ShoreExit.inWater(mc)) return Steps.result(Outcome.unmet(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON).hint(ShoreExit.NO_ROUTE_HINT));
+			if (ShoreExit.inWater(mc)) return Steps.result(stuckInWater(mc));
 		}
 		if (retryTallClimb(mc)) return null;
 		Outcome blocked = Outcome.unmet(ErrorCode.PATH_BLOCKED, noPath(mc));
 		return Steps.result(why != null && why.reason() == NavOutcome.Reason.PARTIAL_LOOP ? blocked.hint(LOOP_HINT) : blocked);
+	}
+
+	/** 走不到又困在水裡、找不到走得上去的岸：導航停下的原因放前面(上岸失敗不是走不到的原因)，再說上不了岸。 */
+	private Outcome stuckInWater(Minecraft mc) {
+		return Outcome.unmet(ErrorCode.PATH_BLOCKED, noPath(mc) + "; " + ShoreExit.NO_ROUTE_REASON).hint(ShoreExit.NO_ROUTE_HINT);
 	}
 
 	/** 走不到的說明：導航有交代原因時附上原因、停在哪裡、離目的地還有幾格(先靠近了一段也不算抵達)。 */
@@ -387,13 +392,13 @@ public final class GotoTask extends Task {
 		return false;
 	}
 
-	/** 只有正常尋路失敗、腳底有支撐的室外淺水，才嘗試沿水面走回最近的乾地。 */
+	/** 只有正常尋路失敗、腳底有支撐的淺水(地底也算)，才嘗試沿水面走回最近的乾地。 */
 	private boolean startShoreExit(Minecraft mc) {
 		if (shoreExits.spent()) return false;
 		BlockPos start = mc.player.blockPosition();
 		// 同樣近的岸邊先找靠近原目標的方向。
 		if (!shore.start(mc, kit.tick() + SHORE_TIMEOUT_TICKS,
-			Comparator.comparingDouble(d -> Goals.distance(goal, start.relative(d))), true)) {
+			Comparator.comparingDouble(d -> Goals.distance(goal, start.relative(d))))) {
 			return false;
 		}
 		shoreExits.take();
@@ -411,8 +416,9 @@ public final class GotoTask extends Task {
 						markProgress();
 						yield Outcome.OK;
 					}
-					case FAILED -> ShoreExit.inWater(mc) ? Outcome.unmet(ErrorCode.PATH_BLOCKED, ShoreExit.NO_ROUTE_REASON).hint(ShoreExit.NO_ROUTE_HINT)
-						: Outcome.unmet(ErrorCode.PATH_BLOCKED, "could not reach dry ground from shallow water").hint("move to the bank and retry goto");
+					case FAILED -> ShoreExit.inWater(mc) ? stuckInWater(mc)
+						: Outcome.unmet(ErrorCode.PATH_BLOCKED, noPath(mc) + "; could not reach dry ground from shallow water")
+							.hint("move to the bank and retry goto");
 					case WALKING -> Outcome.PENDING;
 				};
 			}

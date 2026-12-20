@@ -153,7 +153,7 @@ final class UnstuckReflex implements Reflex {
 			fromWater = true;
 			stopDigging();
 			startPos = p.blockPosition().immutable();
-			if (!shore.start(mc, clock.getAsLong() + SHORE_TIMEOUT_TICKS, null, false)) {
+			if (!shore.start(mc, clock.getAsLong() + SHORE_TIMEOUT_TICKS, null)) {
 				return NO_SHORE_ROUTE;
 			}
 			return null;

@@ -39,7 +39,6 @@ public final class ShoreExit {
 	private ClientLevel level;
 	private BlockPos from;
 	private long deadline;
-	private boolean requireSky;
 	private Comparator<Direction> dirOrder;
 
 	public ShoreExit(Body body, Walk walk) {
@@ -64,24 +63,23 @@ public final class ShoreExit {
 	/** 已離開水面，雙腳踩在可站穩的乾地。 */
 	public static boolean onDryGround(Minecraft mc) {
 		var player = mc.player;
-		return player.onGround() && !inWater(mc) && dryGround(mc.level, player.blockPosition(), false);
+		return player.onGround() && !inWater(mc) && dryGround(mc.level, player.blockPosition());
 	}
 
 	/** 嘗試從目前位置規劃淺水上岸路線；成功時停下導航並回傳 true。 */
-	public boolean start(Minecraft mc, long deadlineTick, Comparator<Direction> directionOrder, boolean requireSky) {
+	public boolean start(Minecraft mc, long deadlineTick, Comparator<Direction> directionOrder) {
 		var player = mc.player;
 		if (player == null || mc.level == null) return false;
 		BlockPos start = player.blockPosition();
 		if (player.isEyeInFluid(FluidTags.WATER)) return false;
 		// 浮在 1 格淺水表面時 blockPosition 可能暫時落在水面上方的空氣格
-		if (!shallowWater(mc.level, start, requireSky)) {
-			if (mc.level.getBlockState(start).isAir() && shallowWater(mc.level, start.below(), requireSky)) {
+		if (!shallowWater(mc.level, start)) {
+			if (mc.level.getBlockState(start).isAir() && shallowWater(mc.level, start.below())) {
 				start = start.below();
 			} else {
 				return false;
 			}
 		}
-		this.requireSky = requireSky;
 		this.dirOrder = directionOrder;
 		if (!planRoute(mc.level, start)) return false;
 		walk.halt();
@@ -98,7 +96,7 @@ public final class ShoreExit {
 			return Result.FAILED;
 		}
 		BlockPos here = player.blockPosition();
-		if (onDryGround(mc) && (!requireSky || mc.level.canSeeSky(here.above()))) {
+		if (onDryGround(mc)) {
 			stop();
 			return Result.ARRIVED;
 		}
@@ -106,11 +104,11 @@ public final class ShoreExit {
 		boolean last = steps.size() == 1;
 		boolean rising = next.getY() > from.getY();
 		boolean onRoute = here.atY(from.getY()).equals(from) || here.atY(next.getY()).equals(next);
-		if (!onRoute || !shallowWater(mc.level, from, requireSky)
-			|| !(last ? dryGround(mc.level, next, requireSky) : shallowWater(mc.level, next, requireSky))
+		if (!onRoute || !shallowWater(mc.level, from)
+			|| !(last ? dryGround(mc.level, next) : shallowWater(mc.level, next))
 			|| (rising && !mc.level.getBlockState(from.above(2)).isAir())) {
 			// 水流可能把玩家推進相鄰格。只從仍可安全踩地的淺水重找路，沿用原本時限。
-			if (!shallowWater(mc.level, here, requireSky) || !planRoute(mc.level, here)) {
+			if (!shallowWater(mc.level, here) || !planRoute(mc.level, here)) {
 				stop();
 				return Result.FAILED;
 			}
@@ -153,15 +151,15 @@ public final class ShoreExit {
 			Node here = pending.removeFirst();
 			for (Direction direction : directions) {
 				BlockPos next = here.pos().relative(direction);
-				if (dryGround(world, next, requireSky)) {
+				if (dryGround(world, next)) {
 					setRoute(start, next, here);
 					return true;
 				}
-				if (dryGround(world, next.above(), requireSky) && world.getBlockState(here.pos().above(2)).isAir()) {
+				if (dryGround(world, next.above()) && world.getBlockState(here.pos().above(2)).isAir()) {
 					setRoute(start, next.above(), here);
 					return true;
 				}
-				if (here.steps() + 1 < MAX_STEPS && visited.add(next) && shallowWater(world, next, requireSky)) {
+				if (here.steps() + 1 < MAX_STEPS && visited.add(next) && shallowWater(world, next)) {
 					pending.addLast(new Node(next, here, here.steps() + 1));
 				}
 			}
@@ -178,21 +176,20 @@ public final class ShoreExit {
 		}
 	}
 
-	private static boolean openWithFooting(ClientLevel world, BlockPos feet, boolean requireSky) {
-		if (!AreaInspection.validTarget(world, feet) || (requireSky && !world.canSeeSky(feet.above()))
-			|| !world.getBlockState(feet.above()).isAir()) return false;
+	private static boolean openWithFooting(ClientLevel world, BlockPos feet) {
+		if (!AreaInspection.validTarget(world, feet) || !world.getBlockState(feet.above()).isAir()) return false;
 		BlockPos below = feet.below();
 		var floor = world.getBlockState(below);
 		return floor.getFluidState().isEmpty() && !HazardScan.hurtsToStandOn(floor)
 			&& floor.isFaceSturdy(world, below, Direction.UP);
 	}
 
-	private static boolean shallowWater(ClientLevel world, BlockPos feet, boolean requireSky) {
-		return openWithFooting(world, feet, requireSky) && world.getBlockState(feet).is(Blocks.WATER);
+	private static boolean shallowWater(ClientLevel world, BlockPos feet) {
+		return openWithFooting(world, feet) && world.getBlockState(feet).is(Blocks.WATER);
 	}
 
-	private static boolean dryGround(ClientLevel world, BlockPos feet, boolean requireSky) {
-		return openWithFooting(world, feet, requireSky) && world.getBlockState(feet).isAir();
+	private static boolean dryGround(ClientLevel world, BlockPos feet) {
+		return openWithFooting(world, feet) && world.getBlockState(feet).isAir();
 	}
 
 }

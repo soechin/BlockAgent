@@ -11,6 +11,8 @@ public final class FakeNav implements Nav {
 	public int started;
 	public int stopped;
 	public Goal goal;
+	/** 最近一次 {@link #go} 的目標版本：測試自己寫的 {@link #outcome} 要帶這個版本，持有者才認得是自己這一趟。 */
+	public long version;
 	public boolean busy;
 	public NavOutcome outcome;
 	/** 當下那一步不能安全中斷：{@link #stop} 之後還在走。 */
@@ -18,6 +20,11 @@ public final class FakeNav implements Nav {
 	public boolean handsFree;
 	/** 持有者判定到了時還有收尾要做({@link #arrive} 回 true，之後由測試自己改 {@link #busy})。 */
 	public boolean windsDown;
+
+	@Override
+	public void prepareGoal(Object holder, long goalVersion, boolean taskOwned) {
+		version = goalVersion;
+	}
 
 	@Override
 	public void go(Goal goal) {
