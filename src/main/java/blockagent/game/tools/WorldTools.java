@@ -236,8 +236,10 @@ final class WorldTools {
 	}
 
 	private static ToolDef craftTool(ToolHost a) {
-		return ToolDef.task("craft", "Craft items. Prefers a reachable or owned crafting table; can place one nearby from inventory "
-				+ "materials. Missing materials are reported up front; it never gathers.",
+		return ToolDef.task("craft", "Craft items from what you carry. It makes only the item asked for: missing ingredients (planks, "
+				+ "sticks...) are reported up front with MISSING_MATERIALS and never crafted or gathered, so craft them first. Recipes "
+				+ "that need a crafting table use a reachable one, else your own nearby, else any nearby; with none it places one from "
+				+ "your inventory, first crafting it from planks (or logs) if needed, and leaves it there (placed_table).",
 			Hints.ACTION, Schema.object().string("item", null, true).integer("count", null, false).range(1, 64 * 9).def(1),
 			args -> {
 				Args g = new Args(args);
