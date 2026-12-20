@@ -12,7 +12,10 @@ import net.minecraft.world.item.Item;
  */
 public final class Bite {
 	private final Hands hands;
+	/** 正在吃的那一種；這一口結束或放棄後是 null。 */
 	private Item food;
+	/** 最近一次開始吃的那一種：這一口結束後還留著，伺服器晚一點才同步背包時照樣比得出吞下去了沒。 */
+	private Item tried;
 	private int startCount;
 
 	public Bite(Hands hands) {
@@ -23,6 +26,7 @@ public final class Bite {
 	public boolean start(Minecraft mc, Item item) {
 		if (!hands.hold(mc, s -> s.getItem() == item)) return false;
 		food = item;
+		tried = item;
 		startCount = Inv.count(mc.player, item);
 		hands.startUsing(mc, InteractionHand.MAIN_HAND);
 		return true;
@@ -45,13 +49,14 @@ public final class Bite {
 		return false;
 	}
 
-	/** 這一口吞下去了：開始時的那一種少了一個。 */
+	/** 最近開始的這一口吞下去了：開始時的那一種少了一個(這一口已經結束也算)。 */
 	public boolean swallowed(Minecraft mc) {
-		return food != null && Inv.count(mc.player, food) < startCount;
+		return tried != null && Inv.count(mc.player, tried) < startCount;
 	}
 
 	/** 不吃了：放開使用鍵。沒在吃就什麼都不做。 */
 	public void stop(Minecraft mc) {
+		tried = null;
 		if (food == null) return;
 		hands.stopUsing(mc);
 		food = null;
@@ -60,5 +65,6 @@ public final class Bite {
 	/** 只丟掉狀態，不碰使用鍵(使用者暫停、換一次新的開始)。 */
 	public void forget() {
 		food = null;
+		tried = null;
 	}
 }

@@ -68,6 +68,12 @@ class FakePlayer extends LocalPlayer {
 		return owner.health.food;
 	}
 
+	/** 同原版(javap 26.3 {@code Player.canEat})，只是原版直接讀 {@code foodData} 欄位：這裡讀同步過來的那一份({@link #getFoodData})。 */
+	@Override
+	public boolean canEat(boolean canAlwaysEat) {
+		return getAbilities().invulnerable || canAlwaysEat || getFoodData().needsFood();
+	}
+
 	@Override
 	public boolean swing(InteractionHand hand, SwingAnimation how, boolean send) {
 		return true;
@@ -176,11 +182,14 @@ class FakePlayer extends LocalPlayer {
 			return owner.blocks.useItemOn(hit);
 		}
 
-		/** 手上是盾這類用了會舉著的東西交給 {@link FakeShooting}，桶子交給 {@link FakeBlocks#useBucket}，其餘當釣竿。 */
+		/** 手上是盾這類用了會舉著的東西、或吃喝的東西交給 {@link FakeShooting}，桶子交給 {@link FakeBlocks#useBucket}，其餘當釣竿。 */
 		@Override
 		public InteractionResult useItem(Player p, InteractionHand hand) {
-			if (p.getItemInHand(hand).has(net.minecraft.core.component.DataComponents.BLOCKS_ATTACKS)) return owner.shooting.useItem(hand);
-			if (p.getItemInHand(hand).getItem() instanceof net.minecraft.world.item.BucketItem) return owner.blocks.useBucket(hand);
+			ItemStack held = p.getItemInHand(hand);
+			if (held.has(net.minecraft.core.component.DataComponents.BLOCKS_ATTACKS) || held.has(net.minecraft.core.component.DataComponents.CONSUMABLE)) {
+				return owner.shooting.useItem(hand);
+			}
+			if (held.getItem() instanceof net.minecraft.world.item.BucketItem) return owner.blocks.useBucket(hand);
 			return owner.fishing.useItem();
 		}
 
