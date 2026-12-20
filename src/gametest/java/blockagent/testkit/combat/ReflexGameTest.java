@@ -645,12 +645,13 @@ public class ReflexGameTest implements FabricClientGameTest {
 		check(started.contains("retreat_start") == expectRetreat, "10 HP 遇到射手：停手線 " + stop + "，" + (expectRetreat ? "應" : "不應") + "撤退：" + started);
 		k.cmd("kill @e[type=minecraft:skeleton]");
 		if (expectRetreat) {
-			if (hard) {
-				k.ctx.waitTicks(Posture.HARD_REST_CLEAR_TICKS / 2);
-				check(!since(k, mark).contains("\"action\":\"retreat_recover\""),
-					"射手消失後未滿 " + Posture.HARD_REST_CLEAR_TICKS + " tick 安全緩衝，不應先進入回血：" + since(k, mark));
-			}
-			check(waitLog(k, mark, "\"action\":\"retreat_recover\"", Posture.HARD_REST_CLEAR_TICKS + 10),
+			// 停下回血前的安全緩衝：困難難度連續沒有暴露，其他難度射手連續沒看到自己
+			int settle = hard ? Posture.HARD_REST_CLEAR_TICKS : Posture.SHOOTER_CLEAR_TICKS;
+			// 普通難度：骷髏在平地上 18 格內，kill 前一直看得到自己，計數從 kill 才開始；就算更早開始，也不早於撤退開始(kill 前約 24 tick)，等一半時仍不滿
+			k.ctx.waitTicks(settle / 2);
+			check(!since(k, mark).contains("\"action\":\"retreat_recover\""),
+				"射手消失後未滿 " + settle + " tick 安全緩衝，不應先進入回血：" + since(k, mark));
+			check(waitLog(k, mark, "\"action\":\"retreat_recover\"", settle + 10),
 				"安全後應進入回血：" + since(k, mark));
 			check(waitFor(k, 20 * 15, () -> !anyReflex(k)), "吃東西回到回來線後應結束撤退：" + since(k, mark));
 		}
