@@ -179,8 +179,9 @@ final class ActionTools {
 	}
 
 	private static ToolDef breakBlockTool(ToolHost a) {
-		return ToolDef.task("break_block", "Break one block within reach (usually a few seconds). Optional tool_match selects a specific "
-				+ "tool by enchantment/durability (e.g. silk_touch, fortune).",
+		return ToolDef.task("break_block", "Break one block within reach (usually a few seconds). It does not walk to pick up the drop: "
+				+ "only what lands within pickup reach is collected, the rest stays on the ground (goto there to collect it, or use mine). "
+				+ "Optional tool_match selects a specific tool by enchantment/durability (e.g. silk_touch, fortune).",
 			Hints.DESTRUCTIVE, xyz(Schema.object())
 				.string("tool_match", "Optional tool filter: silk_touch, fortune, efficiency:3, best_dur...", false),
 			args -> {

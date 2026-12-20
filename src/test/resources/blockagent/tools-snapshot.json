@@ -579,7 +579,7 @@
   },
   {
     "name": "break_block",
-    "description": "Break one block within reach (usually a few seconds). Optional tool_match selects a specific tool by enchantment/durability (e.g. silk_touch, fortune).",
+    "description": "Break one block within reach (usually a few seconds). It does not walk to pick up the drop: only what lands within pickup reach is collected, the rest stays on the ground (goto there to collect it, or use mine). Optional tool_match selects a specific tool by enchantment/durability (e.g. silk_touch, fortune).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -931,7 +931,7 @@
   },
   {
     "name": "clear_area",
-    "description": "Walk over and clear natural blocks of given types in a box, like a normal player. Only cells loaded and matching at start are handled.",
+    "description": "Walk over and clear natural blocks of given types in a box, like a normal player. Only cells loaded and matching at start are handled. It does not collect the drops: only what lands within pickup reach is picked up, the rest stays on the ground.",
     "inputSchema": {
       "type": "object",
       "properties": {

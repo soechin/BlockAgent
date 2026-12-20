@@ -87,7 +87,8 @@ final class WorldTools {
 	// ===== 高階命令 =====
 	private static ToolDef clearAreaTool(ToolHost a) {
 		return ToolDef.task("clear_area", "Walk over and clear natural blocks of given types in a box, like a normal player. "
-				+ "Only cells loaded and matching at start are handled.",
+				+ "Only cells loaded and matching at start are handled. It does not collect the drops: only what lands within pickup "
+				+ "reach is picked up, the rest stays on the ground.",
 			Hints.DESTRUCTIVE, area(Schema.object())
 				.string("block", "Block id or group (e.g. birch_leaves, leaves); comma-separate up to 8, e.g. dirt,stone", true),
 			args -> {
