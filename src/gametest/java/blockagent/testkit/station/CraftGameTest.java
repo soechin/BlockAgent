@@ -428,6 +428,8 @@ public class CraftGameTest implements FabricClientGameTest {
 			p.getInventory().add(new ItemStack(Items.BOOK, 2));
 			p.getInventory().add(new ItemStack(Items.COBBLESTONE, 32));
 			p.getInventory().setSelectedSlot(3);
+			// 伺服器端直接改手上的欄位不會通知客戶端；不補這個封包，兩邊以為的手上物品會不同
+			p.connection.send(new net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket(3));
 			return v.getId();
 		});
 		k.ctx.waitTicks(TestKit.ticks(1));

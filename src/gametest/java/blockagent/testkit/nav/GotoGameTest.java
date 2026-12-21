@@ -186,6 +186,8 @@ public class GotoGameTest implements FabricClientGameTest {
 			p.getInventory().setItem(14, new ItemStack(Items.STONE_PICKAXE));
 			p.getInventory().setItem(15, new ItemStack(Items.IRON_PICKAXE));
 			p.getInventory().setSelectedSlot(1);
+			// 伺服器端直接改手上的欄位不會通知客戶端：同一個世界連跑時客戶端還選著上一輪的鐵鎬格，換上鐵鎬就以為不用再告訴伺服器，伺服器拿著羊肉挖
+			p.connection.send(new net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket(1));
 		});
 		// 用基岩圍起北/南/西與屋頂，只留東側一層地獄岩牆，強迫 goto 透過 Baritone 破牆通行
 		for (int dx = -1; dx <= 1; dx++) {
