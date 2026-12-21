@@ -394,6 +394,27 @@ class MakePathTaskFlowTest {
 	}
 
 	/**
+	 * 實機(2026-12-21 堡壘開路第 1、4 條)的佈置：三格寬的基岩橋懸在空中(第 6 欄 z=1 的橋面缺一格)，旁邊 z=2 那一欄岩漿從 y=75
+	 * 一路往下流過橋邊、流到 y=40(底下是空的)。路旁要填的岩漿格本身就是瀑布的一段，上下都是往下流的岩漿、沒有面可貼。
+	 * 回報說得出那是一道流下來的岩漿、哪一欄、從多高流到多低，擋下那一格是往下流的岩漿。
+	 */
+	@Test
+	void lavaToFillBesideTheRoadThatIsPartOfAFallIsNamedWithItsColumn() {
+		Site s = new Site(20);
+		s.box(-3, 58, -14, 20, 63, 14, Blocks.AIR);
+		s.box(-3, 63, -1, 20, 63, 1, Blocks.BEDROCK);
+		s.c.block(new BlockPos(6, 63, 1), Blocks.AIR);
+		for (int y = 40; y <= 75; y++) s.c.block(new BlockPos(6, y, 2), Blocks.LAVA.defaultBlockState().setValue(LiquidBlock.LEVEL, 8));
+
+		Event done = s.run(12, null, 0, 20 * 60 * 5);
+
+		assertEquals("task_failed", done.type(), done.text());
+		assertTrue(done.text().contains("code=PATH_BLOCKED"), done.text());
+		assertTrue(done.text().matches("(?s).*the block filling lava beside the road, in lava coming down the column 6,2 \\(lava from y=40 up to y=75\\), "
+			+ ActionRules.RULE_NOTHING_TO_ATTACH + " at 6,6[45],2 = lava \\(falling\\).*"), "說是路旁那一道流下來的岩漿與它那一欄：" + done.text());
+	}
+
+	/**
 	 * 尋路不准拆時說得出是哪一種({@link RuleGuard#pathBreakDenial})：別人的(不在天然清單、不是自己放的)、傳送門框、任務標了不准拆的
 	 * (接任務寫的原因)、自己正式放的、自己剛放還沒確認的；准拆的(天然方塊、自己墊腳的)沒有原因。
 	 */

@@ -98,6 +98,18 @@ class RoadStopReasonTest {
 			+ ActionRules.RULE_NOTHING_TO_ATTACH + " at 5,3,1 = lava", stop(g));
 	}
 
+	/**
+	 * 實機(2026-12-21 堡壘開路第 1、4 條)的佈置：三格寬的橋懸在空中(第 5 欄 z=1 的橋面缺一格)，旁邊 z=2 那一欄岩漿從 y=12 一路往下流到
+	 * y=-10。路旁要填的岩漿格(5,1,2)本身是瀑布的一段，上下都是岩漿，沒有面可貼。回報說得出它在一道流下來的岩漿裡、哪一欄、從多高到多低。
+	 */
+	@Test
+	void lavaToFillThatIsPartOfAFallSaysWhichColumnAndHowHigh() {
+		SyntheticGrid g = new SyntheticGrid().floor(-5, -1, 20, 1, 0).air(5, 0, 1);
+		for (int y = -10; y <= 12; y++) g.lava(5, y, 2);
+		assertEquals("blocked at 5,1,0: WALK to 5,1,0: the block filling lava beside the road, in lava coming down the column 5,2 (lava from y=-10 up to y=12), "
+			+ ActionRules.RULE_NOTHING_TO_ATTACH + " at 5,1,2 = lava", stop(g));
+	}
+
 	/** 流下來的岩漿往上超過回報的上限：寫「或更高」，不寫到世界頂。 */
 	@Test
 	void aVeryTallLavaFallSaysOrHigher() {

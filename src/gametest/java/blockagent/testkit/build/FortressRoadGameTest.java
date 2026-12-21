@@ -133,8 +133,8 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 	private static final Pattern CODE = Pattern.compile("code=(\\w+)");
 	/** {@code PATH_BLOCKED} 回報裡擋住的那一欄最主要的擋法：哪個走法、哪一條規則、在哪一格(RoadPlanner 的停下原因)。 */
 	private static final Pattern BLOCKED = Pattern.compile("blocked at -?\\d+,-?\\d+,-?\\d+: \\w+ to -?\\d+,-?\\d+,-?\\d+: (.+?) at (-?\\d+),(-?\\d+),(-?\\d+)( = (?:air|fill block) \\((?:dug|placed) by an earlier step of this road\\)| = not loaded| = a block change not yet confirmed by the server| = outside the world height| = ([a-z0-9_]+))?");
-	/** 堵岩漿的那一格說的那一欄流下來的岩漿(ActionRules.lavaColumn)：哪一欄、岩漿從多高到多高。 */
-	private static final Pattern LAVA_COLUMN = Pattern.compile("lava coming down the column (-?\\d+),(-?\\d+) \\(lava from y=(-?\\d+) up to y=(-?\\d+)");
+	/** 要放的方塊說的那一道流下來的岩漿(ActionRules.lavaRun；頭上的封口、路旁要填的岩漿格都是)：哪一欄、岩漿從多高到多高。 */
+	private static final Pattern LAVA_COLUMN = Pattern.compile("lava coming down the column (-?\\d+),(-?\\d+) \\(lava from y=(-?\\d+)(?: or lower)? up to y=(-?\\d+)");
 	/** 挖了會讓受保護的方塊掉下來(NavWindow.breakDenial)：那一格與它的方塊。 */
 	private static final Pattern HELD_UP = Pattern.compile("would drop the protected ([a-z0-9_]+).*? resting on it, on (-?\\d+),(-?\\d+),(-?\\d+)");
 	/** 挖開會讓液體流進來(ActionRules.canBreakSafely)：流進來的是什麼。 */
@@ -730,7 +730,7 @@ public class FortressRoadGameTest implements FabricClientGameTest {
 	 * 傳送門框({@link RuleGuard#isPortalFrame})、任務標的(這條路自己的地板)、自己正式放的(帳本裡是自己的)、
 	 * 挖了會讓受保護的方塊掉下來(回報的那一格是回報的方塊)。只寫不准拆、沒寫哪一種的算對不上；</li>
 	 * <li>挖不動({@link ActionRules#RULE_UNBREAKABLE})：硬度是負的(基岩這類)或是鐵門；</li>
-	 * <li>沒有地方貼({@link ActionRules#RULE_NOTHING_TO_ATTACH})：六個鄰格都沒有碰撞箱；說是堵流下來的岩漿的，那一欄回報的高度範圍裡都是岩漿；</li>
+	 * <li>沒有地方貼({@link ActionRules#RULE_NOTHING_TO_ATTACH})：六個鄰格都沒有碰撞箱；說到流下來的岩漿的(不論要放的是哪一種)，那一欄回報的高度範圍裡都是岩漿；</li>
 	 * <li>挖開會流進液體：回報的那一格有那種液體；</li>
 	 * <li>一格裡的東西(岩漿、水、火、傳送門、門、鐵門、柵欄門、會傷人或纏住人的方塊、實心方塊)：那一格是那樣；</li>
 	 * <li>站不上去(沒有地板)：那一格沒有站得住的地板；門立在要挖的格子上：那一格是門。</li>

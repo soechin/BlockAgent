@@ -151,7 +151,7 @@ public final class ActionRules {
 	/** 明細裡的規則字頭：任務標了這一格不准放方塊({@link NavGrid#canPlace} 是 false：門口、藍圖預留的空位)；後面括號寫要放的是什麼。 */
 	public static final String RULE_NO_PLACE = "the task forbids placing a block here";
 
-	/** 明細裡流下來的岩漿那一欄，往上最多報幾格高(設計取捨：回報長度；說得出從哪個高度流下來就夠，再高照「或更高」寫)。 */
+	/** 明細裡流下來的岩漿那一欄，從擋下那一格往上、往下各最多報幾格(設計取捨：回報長度；說得出流的範圍就夠，再遠照「或更高」「或更低」寫)。 */
 	private static final int LAVA_COLUMN_REPORT = 32;
 
 	/** 挖這一格的走法(挖開身體那幾格)不處理的東西：水(挖開會流進來)、鐵門(手開不了)、不准進的傳送門。 */
@@ -2061,13 +2061,18 @@ public final class ActionRules {
 
 	/**
 	 * 明細：這一步要放的 {@code p} 是做什麼的：補的路邊({@code sides})、堵岩漿({@code seals}，見 {@link #sealPurpose})，
-	 * 或這一步本身的放置(鋪路的路面、墊腳、補缺口)。
+	 * 或這一步本身的放置(鋪路的路面、墊腳、補缺口)。那一格在一道流下來的岩漿裡、或上面有岩漿流下來({@link #lavaFall})時，
+	 * 接著說是哪一欄、岩漿從多高到多高(頭上一層的封口在 {@link #sealPurpose} 已經說了)。
 	 */
 	private static String placePurpose(NavGrid grid, PathStep st, List<int[]> sides, List<int[]> seals, int[] p) {
-		if (contains(sides, p[0], p[1], p[2])) return "the guard rail where stepping off would hurt";
-		if (contains(seals, p[0], p[1], p[2])) return sealPurpose(grid, st, p);
-		if (p[0] == st.toX() && p[1] == st.toY() - 1 && p[2] == st.toZ()) return "the road floor";
-		return "a block this " + st.kind().name() + " step places";
+		String what;
+		if (contains(sides, p[0], p[1], p[2])) what = "the guard rail where stepping off would hurt";
+		else if (contains(seals, p[0], p[1], p[2])) what = sealPurpose(grid, st, p);
+		else if (p[0] == st.toX() && p[1] == st.toY() - 1 && p[2] == st.toZ()) what = "the road floor";
+		else what = "a block this " + st.kind().name() + " step places";
+		if (what.contains(LAVA_FALL_WORDS)) return what;
+		String fall = lavaFall(grid, p[0], p[1], p[2]);
+		return fall == null ? what : what + ", in " + fall + ",";
 	}
 
 	/**
@@ -2081,26 +2086,43 @@ public final class ActionRules {
 		return "the cover over the head (lava comes down a column next to it)";
 	}
 
+	/** 明細裡說一道流下來的岩漿的字頭(後面接欄位與高度範圍，見 {@link #lavaRun})。 */
+	private static final String LAVA_FALL_WORDS = "lava coming down the column ";
+
 	/**
-	 * 從 (x, y, z) 往上照 {@link #lavaFallsTo} 找到的那一段岩漿，寫成「從哪一欄、哪個高度流下來」：
-	 * {@code lava coming down the column x,z (lava from y=a up to y=b)}；往上看到 {@link #LAVA_COLUMN_REPORT} 格還是岩漿就寫「或更高」。
-	 * 沒有會流下來的岩漿回 null。
+	 * 要放方塊的 (x, y, z) 跟一道流下來的岩漿有關時，那一道岩漿({@link #lavaRun})：這一格是岩漿、上面一格也是(在瀑布裡)，
+	 * 或這一格不是岩漿、往上幾格內有岩漿會流下來({@link #lavaColumn})。這一格是岩漿、上面不是(岩漿池的表面)回 null。
+	 * 方塊狀態網格答不出(源頭或往下流)，往下流與否照上下疊著的岩漿判斷；遊戲端的方塊欄另外寫出狀態。
+	 */
+	private static String lavaFall(NavGrid grid, int x, int y, int z) {
+		if (!grid.cell(x, y, z).isLava()) return lavaColumn(grid, x, y, z);
+		return grid.cell(x, y + 1, z).isLava() ? lavaRun(grid, x, y, z) : null;
+	}
+
+	/**
+	 * 從 (x, y, z) 往上照 {@link #lavaFallsTo} 找到的那一段岩漿({@link #lavaRun})；沒有會流下來的岩漿回 null。
 	 */
 	private static String lavaColumn(NavGrid grid, int x, int y, int z) {
-		int bottom = Integer.MIN_VALUE;
 		for (int cy = y; cy < y + LAVA_FALL_LOOKUP; cy++) {
 			Cell c = grid.cell(x, cy, z);
-			if (c.isLava()) {
-				bottom = cy;
-				break;
-			}
+			if (c.isLava()) return lavaRun(grid, x, cy, z);
 			if (!c.isKnown() || !c.passable() || c.isWater()) return null;
 		}
-		if (bottom == Integer.MIN_VALUE) return null;
-		int top = bottom;
-		while (top < bottom + LAVA_COLUMN_REPORT && grid.cell(x, top + 1, z).isLava()) top++;
-		return "lava coming down the column " + x + "," + z + " (lava from y=" + bottom + " up to y=" + top
-			+ (top == bottom + LAVA_COLUMN_REPORT ? " or higher" : "") + ")";
+		return null;
+	}
+
+	/**
+	 * (x, y, z) 這一格岩漿所在、上下連著的那一段，寫成「從哪一欄、哪個高度到哪個高度」：
+	 * {@code lava coming down the column x,z (lava from y=a up to y=b)}；往上或往下看到 {@link #LAVA_COLUMN_REPORT} 格還是岩漿，
+	 * 寫「或更高」「或更低」。
+	 */
+	private static String lavaRun(NavGrid grid, int x, int y, int z) {
+		int bottom = y;
+		while (bottom > y - LAVA_COLUMN_REPORT && grid.cell(x, bottom - 1, z).isLava()) bottom--;
+		int top = y;
+		while (top < y + LAVA_COLUMN_REPORT && grid.cell(x, top + 1, z).isLava()) top++;
+		return LAVA_FALL_WORDS + x + "," + z + " (lava from y=" + bottom + (bottom == y - LAVA_COLUMN_REPORT ? " or lower" : "")
+			+ " up to y=" + top + (top == y + LAVA_COLUMN_REPORT ? " or higher" : "") + ")";
 	}
 
 	/**
