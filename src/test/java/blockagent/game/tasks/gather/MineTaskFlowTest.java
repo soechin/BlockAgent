@@ -20,6 +20,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -361,6 +362,35 @@ class MineTaskFlowTest {
 		assertTrue(done.text().startsWith("task=mine block=iron_ore collected=1/1 mined=1 "), done.text());
 		assertEquals(1, s.c.count(Items.RAW_IRON));
 		assertTrue(s.c.dropsOnGround().isEmpty(), "水池上的掉落物應被收尾撿乾淨");
+	}
+
+	/**
+	 * 掉落物停在洞口邊上：中心在洞的上方，盒子壓著旁邊的地板(原版掉落物寬 0.25 格)，是停著不是在掉。
+	 * 只看中心正下方那一格會把它當成還在空中而一直等，等到撿取時限用完才放棄，之後多挖一格補數量。
+	 */
+	@Test
+	void aDropRestingOnTheEdgeOfAHoleIsPickedUp() {
+		Site s = new Site();
+		// 鐵礦東邊三格的地板挖成 3 格深的洞
+		for (int y = 61; y <= 63; y++) s.c.block(new BlockPos(9, y, 0), Blocks.AIR);
+		s.start(1);
+		ItemEntity drop = null;
+		for (int i = 0; i < 200 && drop == null; i++) {
+			s.h.tick();
+			drop = s.c.world.entities.stream().filter(e -> e instanceof ItemEntity).map(e -> (ItemEntity) e).findFirst().orElse(null);
+		}
+		assertNotNull(drop, "鐵礦應被挖掉並掉出粗鐵");
+		// 換成同一顆粗鐵停在洞口邊上(替身的掉落物要經由 dropAt 擺位置)
+		s.c.world.entities.remove(drop);
+		s.c.dropAt(new ItemStack(Items.RAW_IRON), new net.minecraft.world.phys.Vec3(9.06, 64, 0.5));
+
+		// 撿取時限是 300 tick；直接走過去撿用不到 100
+		Event done = s.finish(100);
+
+		assertEquals("task_done", done.type(), done.text());
+		assertTrue(done.text().startsWith("task=mine block=iron_ore collected=1/1 mined=1 "), done.text());
+		assertEquals(1, s.c.count(Items.RAW_IRON));
+		assertTrue(s.c.dropsOnGround().isEmpty(), "洞口邊上的掉落物應被撿起");
 	}
 
 	/** R103：懸空孤立、沒有墊腳方塊可搭上去的目標，回報應明確區分為 no place to stand near 而非 unreachable。 */

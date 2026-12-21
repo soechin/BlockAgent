@@ -422,8 +422,9 @@ final class MineFinish {
 		BlockPos support = new BlockPos(supCoord.x(), supCoord.y(), supCoord.z());
 		if (!level.getFluidState(support).isEmpty()) return false;
 		if (!drop.onGround()) return true;
-		// 剛敲破支撐樹葉的頭幾 tick，client 端 ItemEntity.onGround() 還沒同步成 false；若腳下已無碰撞箱就當作正在下墜
-		return blockAt(level, support).getCollisionShape(level, support).isEmpty();
+		// 剛敲破支撐樹葉的頭幾 tick，client 端 ItemEntity.onGround() 還沒同步成 false；整個盒子往下一點都碰不到方塊才當作正在下墜。
+		// 只看中心正下方那一格不夠：掉落物寬 0.25 格，停在洞口或台階邊上時中心可能在空格上方，盒子壓著旁邊的方塊
+		return level.noBlockCollision(drop, drop.getBoundingBox().move(0, -MinePlanner.DROP_SUPPORT_Y_EPS, 0));
 	}
 
 	private BlockPos findSupportingLeaf(Minecraft mc, ItemEntity drop) {

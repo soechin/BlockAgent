@@ -552,5 +552,14 @@ final class FakeEntities {
 		public ItemStack getItem() {
 			return stack;
 		}
+
+		/**
+		 * 碰撞判斷(26.3 {@code EntityCollisionContext} 建構時)會問實體是不是在往下降；替身略過建構式沒有 {@code entityData}，
+		 * 原版的掉落物不會蹲下(旗標從不設)，這裡直接回 false。
+		 */
+		@Override
+		public boolean isDescending() {
+			return false;
+		}
 	}
 }
